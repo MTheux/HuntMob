@@ -10,6 +10,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $Pin = 'cc4302a99167abec69b714cfd00c38caece7e7de'
 $RequiredPackages = @(
+    'git',
     'mingw-w64-ucrt-x86_64-gcc',
     'mingw-w64-ucrt-x86_64-meson',
     'mingw-w64-ucrt-x86_64-ninja',
@@ -21,6 +22,33 @@ $RequiredPackages = @(
     'mingw-w64-ucrt-x86_64-nettle',
     'mingw-w64-ucrt-x86_64-libslirp'
 )
+
+function Invoke-LoggedNative {
+    param(
+        [string]$Executable,
+        [string[]]$Arguments,
+        [string]$LogFile,
+        [string]$Failure
+    )
+    # Windows PowerShell 5.1 turns a native program's stderr into an error record.
+    # Progress messages from Git are not build failures; the process exit code is authoritative.
+    $PreviousPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        & $Executable @Arguments *>> $LogFile
+        $ExitCode = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $PreviousPreference
+    }
+    if ($ExitCode -ne 0) { throw $Failure }
+}
+
+function Write-Receipt {
+    param([string]$Path, [System.Collections.IDictionary]$Value)
+    $Json = $Value | ConvertTo-Json -Depth 5
+    [System.IO.File]::WriteAllText($Path, $Json, (New-Object System.Text.UTF8Encoding($false)))
+}
 
 if (-not [Environment]::Is64BitOperatingSystem) {
     throw 'Inferno requires a 64-bit Windows worker.'
@@ -89,13 +117,11 @@ $Initial = [ordered]@{
     ipa_execution_validated = $false
     required_packages = $RequiredPackages
 }
-$Initial | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $Receipt -Encoding UTF8
+Write-Receipt $Receipt $Initial
 
 try {
-    & $Git.Source -C $Repository worktree add --detach $Worktree $Pin *>> $Log
-    if ($LASTEXITCODE -ne 0) { throw 'Unable to create the pinned build worktree.' }
-    & $Git.Source -C $Worktree submodule update --init --depth 1 util/mlib *>> $Log
-    if ($LASTEXITCODE -ne 0) { throw 'Unable to populate the pinned mlib submodule.' }
+    Invoke-LoggedNative $Git.Source @('-C', $Repository, 'worktree', 'add', '--quiet', '--detach', $Worktree, $Pin) $Log 'Unable to create the pinned build worktree.'
+    Invoke-LoggedNative $Git.Source @('-C', $Worktree, 'submodule', 'update', '--quiet', '--init', '--depth', '1', 'util/mlib') $Log 'Unable to populate the pinned mlib submodule.'
 
     if ($Worktree -match "['`r`n]" -or $Build -match "['`r`n]") {
         throw 'Research paths cannot contain apostrophes or newlines.'
@@ -113,8 +139,7 @@ cd '$MsysBuild'
   --enable-lzfse --enable-png --enable-gnutls --enable-nettle --enable-slirp
 ninja -j $Jobs qemu-system-aarch64.exe
 "@
-    & $Bash -lc $Command *>> $Log
-    if ($LASTEXITCODE -ne 0) { throw 'Inferno Windows compilation failed.' }
+    Invoke-LoggedNative $Bash @('-lc', $Command) $Log 'Inferno Windows compilation failed.'
 
     $Binary = Join-Path $Build 'qemu-system-aarch64.exe'
     if (-not (Test-Path -LiteralPath $Binary -PathType Leaf)) {
@@ -126,7 +151,7 @@ ninja -j $Jobs qemu-system-aarch64.exe
         throw 'The candidate did not identify itself as Inferno.'
     }
     $Machines = (& $Bash -lc "export PATH=/ucrt64/bin:/usr/bin; '$MsysBinary' -machine help" | Out-String)
-    if ($LASTEXITCODE -ne 0 -or $Machines -notmatch '(?m)^t8030\s') {
+    if ($LASTEXITCODE -ne 0 -or $Machines -notmatch '(?im)^\S*t8030\s') {
         throw 'The compiled candidate does not expose the t8030 machine.'
     }
     $Hash = (Get-FileHash -LiteralPath $Binary -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -150,12 +175,12 @@ ninja -j $Jobs qemu-system-aarch64.exe
         ipa_execution_validated = $false
         required_packages = $RequiredPackages
     }
-    $Final | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $Receipt -Encoding UTF8
+    Write-Receipt $Receipt $Final
     $Final | ConvertTo-Json -Depth 5
 }
 catch {
     $Initial.state = 'failed'
     $Initial.failure_type = $_.Exception.GetType().Name
-    $Initial | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $Receipt -Encoding UTF8
+    Write-Receipt $Receipt $Initial
     throw
 }

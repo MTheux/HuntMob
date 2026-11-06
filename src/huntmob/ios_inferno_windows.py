@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import platform
 import shutil
@@ -11,6 +13,28 @@ from typing import Mapping
 
 def _regular_executable(path: Path) -> bool:
     return path.is_file() and not path.is_symlink()
+
+
+def _compiled_receipt(path: Path) -> bool:
+    """Accept only a pinned receipt whose binary still matches its SHA-256."""
+    try:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > 65536:
+            return False
+        receipt = json.loads(path.read_text(encoding="utf-8"))
+        pin_path = Path(__file__).resolve().parents[2] / "components/ios-engine/upstream.json"
+        pin = json.loads(pin_path.read_text(encoding="utf-8"))["revision"]
+        if not isinstance(receipt, dict) or receipt.get("state") != "compiled" or receipt.get("revision") != pin:
+            return False
+        binary = Path(receipt["binary"])
+        if not _regular_executable(binary):
+            return False
+        digest = hashlib.sha256()
+        with binary.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return digest.hexdigest() == receipt.get("binary_sha256")
+    except (OSError, ValueError, TypeError, KeyError, UnicodeError, json.JSONDecodeError):
+        return False
 
 
 def snapshot(*, system: str | None = None, machine: str | None = None,
@@ -73,6 +97,11 @@ def snapshot(*, system: str | None = None, machine: str | None = None,
         result["receipt"] = str(Path(local) / "HuntMob/research/ios-engine/build-receipt.json")
     result["modes"] = modes
     result["build_supported"] = bool(modes)
+    if local and _compiled_receipt(Path(result["receipt"])):
+        result["state"] = "compiled"
+        result["engine_compiled"] = True
+        result["reason"] = "Pinned Inferno binary and receipt verified; firmware boot remains unvalidated."
+        return result
     result["state"] = "build-required" if modes else "toolchain-required"
     result["reason"] = (
         "Windows toolchain detected; compile and probe the pinned engine before boot validation."

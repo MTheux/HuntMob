@@ -1,5 +1,7 @@
 import tempfile
 import unittest
+import hashlib
+import json
 from pathlib import Path
 from unittest.mock import patch
 
@@ -45,3 +47,25 @@ class InfernoWindowsReadinessTests(unittest.TestCase):
         self.assertTrue(result["build_supported"])
         self.assertTrue(result["modes"][0]["experimental_apfs_preparation"])
         self.assertFalse(result["ipa_execution_validated"])
+
+    def test_compiled_receipt_is_visible_without_promoting_runtime(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            receipt_dir = root / "HuntMob/research/ios-engine"
+            receipt_dir.mkdir(parents=True)
+            binary = root / "qemu-system-aarch64.exe"
+            binary.write_bytes(b"compiled fixture")
+            pin_path = Path(__file__).resolve().parents[1] / "components/ios-engine/upstream.json"
+            pin = json.loads(pin_path.read_text())["revision"]
+            receipt = {"state": "compiled", "revision": pin, "binary": str(binary),
+                       "binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest()}
+            (receipt_dir / "build-receipt.json").write_text(json.dumps(receipt))
+            with patch.object(windows.shutil, "which", return_value=None):
+                environment = {"LOCALAPPDATA": str(root), "PATH": ""}
+                result = windows.snapshot(system="Windows", machine="AMD64", environ=environment)
+                self.assertEqual(result["state"], "compiled")
+                self.assertTrue(result["engine_compiled"])
+                self.assertFalse(result["runtime_validated"])
+                binary.write_bytes(b"tampered")
+                result = windows.snapshot(system="Windows", machine="AMD64", environ=environment)
+                self.assertFalse(result["engine_compiled"])

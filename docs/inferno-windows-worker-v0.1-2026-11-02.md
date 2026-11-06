@@ -44,6 +44,17 @@ no commit fixado, compila `qemu-system-aarch64.exe`, executa `--version` e
 `-machine help`, exige `t8030` e grava SHA-256 no receipt. O receipt permanece
 `ready: false`: essa etapa comprova somente o motor, não o boot do guest.
 
+Se o binário já foi compilado antes de instalar a versão atual do script,
+registre o build existente sem recompilar ou apagar a pasta de saída:
+
+```powershell
+.\scripts\register_ios_inferno_windows.ps1
+```
+
+O registro exige o commit fixado e fonte limpa, executa `--version` e
+`-machine help`, calcula SHA-256 e grava o receipt em UTF-8 sem BOM.
+O probe do HuntMob confere o commit e o hash antes de exibir `compiled`.
+
 ## Topologia prevista
 
 - Native MSYS2: caminho preferencial para um futuro build Windows reproduzível.
@@ -54,11 +65,20 @@ no commit fixado, compila `qemu-system-aarch64.exe`, executa `--version` e
 - Fonte: `%LOCALAPPDATA%\HuntMob\research\Inferno`, no commit fixado em
   `components/ios-engine/upstream.json`.
 
+## Validação no Windows em 2026-11-06
+
+No worker Windows x64 via DuoDesk, o build nativo terminou com
+`BUILD_EXIT_CODE=0` e produziu `qemu-system-aarch64.exe`. O executável
+respondeu a `--version` como ChefKiss Inferno e listou `teamt8030` para
+Apple T8030 SoC (iPhone 11). O SHA-256 foi verificado e o registro terminou
+com `REGISTER_EXIT_CODE=0`, `state: compiled`, `ready: false`.
+
+Essa evidência cobre a compilação e o inventário do motor. Ainda não houve
+boot de firmware, SpringBoard ou execução de IPA.
+
 ## Gates pendentes
 
 - receita de dependências MSYS2 reproduzível e revisada;
-- compilação real em Windows x64;
-- inventário `t8030` do binário `.exe`;
 - restauração/boot com firmware legalmente obtido pelo operador;
 - SpringBoard, input, framebuffer, rede e execução de fixture IPA;
 - integração de receipts dinâmicos ao REA sem promover candidatos a achados.

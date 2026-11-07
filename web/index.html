@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <title>HuntMob — Mobile Security Workbench</title>
-  <link rel="stylesheet" href="styles.css?v=runtime-142-workflow-ui">
+  <link rel="stylesheet" href="styles.css?v=runtime-143-rasp-bypass">
 </head>
 <body>
   <a class="skip-link" href="#workspace">Pular para o workspace</a>
@@ -296,6 +296,14 @@
             <label class="script-option"><input type="checkbox" value="webview-debug-enable" disabled><span class="script-code">WVD</span><span><strong>WebView debugging enable</strong><small>setWebContentsDebuggingEnabled(true) · exige worker lab-modify</small></span><i>MED</i></label>
             <label class="script-option high"><input type="checkbox" value="rasp-bypass" disabled><span class="script-code">RASP</span><span><strong>RASP bypass (preset do operador)</strong><small>Slot para o seu script de RASP revisado · exige worker lab-modify</small></span><i>HIGH</i></label>
 </details></section>
+          <section class="rasp-bypass" aria-label="RASP bypass em memória">
+            <div class="panel-title"><div><span class="eyebrow">RASP BYPASS · LAB-MODIFY</span><h2>Bypass dinâmico em memória</h2></div><span class="safe-badge" id="raspVerdict">Sem execução</span></div>
+            <p class="profile-description">Escolha o app autorizado instalado no Android e clique em <strong>Bypass RASP</strong>: o worker analisa os binários do APK (cadeias panic/kill listadas em vermelho), aplica NOP de 4 bytes nas chamadas em memória via root, relança o app e confirma sobrevivência contínua. O APK em disco não é alterado; nada roda sem lab ownado e aprovação.</p>
+            <div class="dast-app-picker"><div class="dast-app-row"><label class="lab-field" for="raspPackageSelect">Aplicativo alvo<select id="raspPackageSelect" aria-describedby="raspPackageNote" disabled><option value="">Consultando apps instalados…</option></select></label><button type="button" class="outline" id="raspRefreshApps" disabled>Atualizar apps</button></div><p class="privacy-note" id="raspPackageNote">Somente apps de terceiros instalados no lab atual aparecem aqui.</p></div>
+            <div class="dynamic-actions"><button class="primary" id="raspGo" type="button" disabled>Bypass RASP</button><button class="outline" id="raspScan" type="button">Só analisar binários</button><button class="outline" id="raspStop" type="button" disabled>Parar</button></div>
+            <div id="raspBinaries" class="native-candidates"></div>
+            <details class="frida-events" open><summary>Linha do tempo do bypass <span id="raspState" class="safe-badge">ocioso</span></summary><div class="console" id="raspConsole"><div>$ nenhum bypass executado nesta sessão</div><span>Escolha o app e clique em Bypass RASP.</span></div></details>
+          </section>
           <section class="frida-execution" aria-label="Execução e retorno"><div class="frida-runbar"><div><span>EXECUÇÃO NO APP</span><small>Frida conecta, carrega os scripts e abre o app.</small></div><select id="fridaMode" aria-label="Modo Frida"><option value="spawn">Abrir e instrumentar</option><option value="attach">Conectar ao app aberto / Gadget</option></select><button class="outline" id="prepareFrida">Preparar Frida</button><button class="outline" id="stopFrida">Parar</button><button class="primary" id="runFrida" disabled>Testar no app</button></div>
           <details class="frida-events" open><summary>Retorno da sessão <span id="fridaSessionState" class="safe-badge">Sem sessão</span></summary><div class="console" id="fridaConsole"><div>$ aguardando plano de execução</div><span>Selecione um ou mais scripts.</span></div></details></section>
         </div></section>
@@ -444,7 +452,7 @@
   <script src="dast-target.js?v=runtime-97-dast-apps-live"></script>
   <script src="dast-progress.js?v=runtime-99-pentest-ready"></script>
   <script src="face-quality.js?v=runtime-117-face-multisample"></script>
-  <script src="app.js?v=runtime-142-workflow-ui"></script>
+  <script src="app.js?v=runtime-144-stuck-detector"></script>
   <script src="android-identity.js?v=runtime-120-android-id"></script>
   <script src="protection-scan.js?v=runtime-120-protection-scan"></script>
   <script src="reverse-engines.js?v=runtime-77-rea-shortcuts"></script>

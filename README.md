@@ -168,6 +168,25 @@ O Frida Script Center aceita um package/bundle ID autorizado, seleção múltipl
 de scripts e prepara um job worker-only. Scripts ativos continuam bloqueados até
 aprovação humana e emissão do receipt de execução.
 
+O card **RASP bypass dinâmico em memória** (aba Instrumentação, lab com root)
+reserva dois cliques para o fluxo lab-modify: *Analisar binários* varre as
+bibliotecas arm64 do APK autorizado e sinaliza em vermelho as cadeias de
+encerramento (panic entry, abort/kill-syscall) por hub, com contagem de callers e
+bytes esperados; *Executar bypass* aplica NOP de 4 bytes nas chamadas via
+/proc/pid/mem (root sobre lab ownado), relança o app, pre-concede permissões
+runtime e exige sobrevivência contínua na janela de observação antes de reportar
+`passed`. O APK em disco não é alterado; tentativas ampliam por classes de
+kill-depth quando a sobrevivência não se confirma, e o processo é patchado
+copy-on-write por pid (principal e filhos do zygote), com receipt e timeline no
+lab.
+
+**Detector de UI (anti-falso-positivo)**: `passed` exige que o foco do app
+(`mCurrentFocus` do ADB) deixe a activity inicial dentro da janela de
+observação. Sobrevivência sem progresso vira `stuck` com `pending_items` (ex.:
+dialog de permissões aguardando ALLOW, device trancado, boot sem desbloqueio,
+onboarding próprio do app) — nunca reportamos bypass confirmado só por pid
+vivo, porque app preso em spinner/dialog não prova o bypass.
+
 O servidor usa loopback por padrão. Exposição em VPN/Tailscale exige autenticação
 no gateway e a confirmação explícita `--authorized-remote`; não exponha o servidor
 de desenvolvimento diretamente à internet.
@@ -182,6 +201,15 @@ troca desativada até que as métricas indiquem benefício e o piloto passe pelo
 gates de segurança e rollback.
 
 ## Limites
+
+### Integração com a HuntBox
+
+A entrada SaaS usa o tipo e a plataforma do pedido persistido na HuntBox:
+somente pentests mobile Android/iOS são elegíveis. A ponte Android exige pedido
+aprovado em execução e worker dedicado autenticado; outros tipos são bloqueados
+também na API. iOS continua indisponível na interface atual.
+Consulte o [estado da integração](docs/huntbox-saas-integration-v1.1-2026-11-03.md).
+O laboratório standalone local não deve ser publicado como gateway SaaS.
 
 - O worker Android usa o Android Emulator e imagens oficiais do SDK. Genymotion
   é referência de comportamento e não é dependência de execução.

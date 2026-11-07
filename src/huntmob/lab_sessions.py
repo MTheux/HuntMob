@@ -120,6 +120,32 @@ def set_front_camera(worker, expected_lab_id, *, use_webcam):
         LAB_LOCK.release()
 
 
+def reserved_ports(exclude_id=None):
+    """Console/adb and Frida ports already claimed by known labs, so a new lab
+    is allocated around them instead of colliding (simlock-style per-lab ports)."""
+    consoles, forwards = set(), set()
+    records = []
+    active = current()
+    if active:
+        records.append(active)
+    for path in root().glob('huntmob_*.json'):
+        try:
+            records.append(json.loads(path.read_text()))
+        except (OSError, ValueError, TypeError):
+            continue
+    for record in records:
+        if not isinstance(record, dict) or record.get('id') == exclude_id:
+            continue
+        console = record.get('console_port')
+        if type(console) is int:
+            consoles.add(console)
+            consoles.add(console + 1)
+        forward = record.get('forward_port')
+        if type(forward) is int:
+            forwards.add(forward)
+    return consoles, forwards
+
+
 def inventory():
     records = []
     for path in root().glob('huntmob_*.json'):
@@ -140,10 +166,15 @@ def switch(worker, record):
         return {'ok': False, 'reason': 'Salve ou descarte o laboratório temporário antes de trocar de aparelho.', 'error_code': 'unsaved_lab'}
     if state.get('state') in {'error','unauthorized'}:
         return {'ok':False,'reason':state.get('reason','O device atual não pode ser identificado com segurança.')}
-    target = AndroidWorker(worker.sdk, avd_name=record['id'], root_mode=record.get('root_mode','root'), android_api=record.get('android_api',35))
+    target = AndroidWorker(worker.sdk, avd_name=record['id'], root_mode=record.get('root_mode','root'), android_api=record.get('android_api',35), port=record.get('console_port'))
     prerequisites=target.prerequisites()
     if not prerequisites.get('ready'):
         return {'ok':False,'reason':prerequisites.get('reason','Runtime do lab solicitado não está instalado; lab atual preservado.')}
+    from . import health_gate
+    health = record.get('health') if isinstance(record.get('health'), dict) else {}
+    blocked = health_gate.blocked_reason(health.get('boot'))
+    if blocked:
+        return {'ok': False, 'blocked': True, 'error_code': 'quarantined', 'reason': blocked, 'lab': record}
     from .runtime_cleanup import cleanup_primary_session
     cleanup_primary_session((active or {}).get('id', ''))
     if state.get('attached') or state.get('state') == 'device':
@@ -163,7 +194,17 @@ def switch(worker, record):
               'created_at': datetime.now(timezone.utc).isoformat()})
     save(record)
     started = target.start()
+    if not started.get('ok') and started.get('blocked'):
+        # A lab that keeps failing to boot (the frida-sigchain-on-API-30 case)
+        # goes into quarantine with a growing backoff instead of burning a full
+        # boot cycle on every retry; a later success clears it.
+        health = {**health, 'boot': health_gate.record_failure(health.get('boot'), reason=started.get('reason', 'boot falhou'))}
+        record = {**record, 'health': health}
+        save(record)
+        return {**started, 'lab': record}
     if started.get('ok'):
+        health = {key: value for key, value in health.items() if key != 'boot'}
+        record = {**record, 'health': health}
         if record.get('root_mode', 'root') == 'root':
             enabled = target.enable_adb_root()
             if not enabled.get('ok'):
@@ -191,7 +232,14 @@ def create_lab(worker, package_id='', apk_sha256='', *, root_mode='root', profil
     try:
         record = {'id': 'huntmob_lab_' + uuid4().hex, 'package_id': package_id,
                   'apk_sha256': apk_sha256, 'engagement':engagement, 'root_mode': root_mode, 'android_api': android_api, 'profile_group': profile_group or uuid4().hex, 'created_at': datetime.now(timezone.utc).isoformat(), 'saved_at': None}
-        target = AndroidWorker(worker.sdk, avd_name=record['id'], root_mode=root_mode, android_api=android_api)
+        from .port_allocator import allocate_console_port, allocate_forward_port, NoFreePortError
+        consoles, forwards = reserved_ports()
+        try:
+            record['console_port'] = allocate_console_port(reserved=consoles)
+            record['forward_port'] = allocate_forward_port(reserved=forwards)
+        except NoFreePortError as error:
+            return {'ok': False, 'reason': str(error), 'error_code': 'no_free_port'}
+        target = AndroidWorker(worker.sdk, avd_name=record['id'], root_mode=root_mode, android_api=android_api, port=record['console_port'])
         record['architecture']=target.architecture
         if not target.prerequisites().get('ready'):
             prepared = target.prepare_profile(root_mode)

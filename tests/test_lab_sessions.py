@@ -9,6 +9,15 @@ from huntmob.android_worker import AndroidWorker
 
 
 class LabSessionTests(unittest.TestCase):
+    def test_switch_uses_reserved_port_before_record_is_saved(self):
+        worker = MagicMock()
+        worker.status.return_value = {'state': 'offline'}
+        record = {'id': 'huntmob_lab_' + 'f' * 32, 'console_port': 5568, 'saved_at': None}
+        with patch('huntmob.android_worker.AndroidWorker') as factory:
+            factory.return_value.prerequisites.return_value = {'ready': False}
+            lab_sessions.switch(worker, record)
+        self.assertEqual(factory.call_args.kwargs['port'], 5568)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -438,3 +447,50 @@ class RootProfileScopeTests(unittest.TestCase):
         with patch('huntmob.lab_sessions.current',return_value={'id':identifier}),patch('huntmob.lab_sessions._change_root_profile',return_value={'ok':True}) as change:
             result=lab_sessions.change_root_profile(worker,'stock',expected_lab_id=identifier)
         self.assertTrue(result['ok']);change.assert_called_once_with(worker,'stock')
+
+
+class SwitchHealthGateTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.directory = Path(self.temp.name)
+        root_patch = patch('huntmob.lab_sessions.root', return_value=self.directory / 'labs')
+        root_patch.start()
+        self.addCleanup(root_patch.stop)
+
+    def _worker(self):
+        worker = MagicMock()
+        worker.status.return_value = {'state': 'offline', 'attached': False}
+        return worker
+
+    def test_stranded_lab_is_refused_without_touching_device(self):
+        record = {'id': 'huntmob_lab_' + 'a' * 32, 'root_mode': 'root', 'android_api': 30,
+                  'health': {'boot': {'stranded': True, 'reason': 'sigchain crash'}}}
+        target = MagicMock()
+        target.prerequisites.return_value = {'ready': True}
+        with patch('huntmob.android_worker.AndroidWorker', return_value=target), \
+             patch('huntmob.runtime_cleanup.cleanup_primary_session') as cleanup:
+            result = lab_sessions.switch(self._worker(), record)
+        self.assertFalse(result['ok'])
+        self.assertEqual(result['error_code'], 'quarantined')
+        self.assertIn('sigchain crash', result['reason'])
+        target.start.assert_not_called()
+        cleanup.assert_not_called()
+
+    def test_failed_boot_quarantines_lab(self):
+        record = {'id': 'huntmob_lab_' + 'b' * 32, 'root_mode': 'root', 'android_api': 30}
+        target = MagicMock()
+        target.prerequisites.return_value = {'ready': True}
+        target.start.return_value = {'ok': False, 'blocked': True, 'reason': 'Android boot timed out'}
+        with patch('huntmob.android_worker.AndroidWorker', return_value=target), \
+             patch('huntmob.runtime_cleanup.cleanup_primary_session'):
+            result = lab_sessions.switch(self._worker(), record)
+        self.assertFalse(result['ok'])
+        boot = result['lab']['health']['boot']
+        self.assertEqual(boot['attempts'], 1)
+        self.assertIn('boot timed out', boot['reason'])
+        self.assertIn('retry_at', boot)
+
+
+if __name__ == '__main__':
+    unittest.main()

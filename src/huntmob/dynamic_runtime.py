@@ -140,8 +140,22 @@ def connection_readiness(workspace_id=None, device_id=None):
         return blocked('frida_check_failed','Não foi possível verificar o Frida. Confira a conexão do Android e tente novamente.')
 
 
+def _lab_forward_port(workspace_id, device_id):
+    """The Frida forward port the selected lab was allocated, so concurrent labs
+    do not share one 27052 channel. Falls back to the legacy port for labs
+    created before per-lab allocation existed."""
+    try:
+        lab = target_context(workspace_id, device_id)
+    except (ValueError, OSError):
+        return FORWARD_PORT
+    forward = lab.get('forward_port')
+    return forward if type(forward) is int else FORWARD_PORT
+
+
 class DynamicRuntime:
-    def __init__(self, workspace_id=None, device_id=None, forward_port=FORWARD_PORT):
+    def __init__(self, workspace_id=None, device_id=None, forward_port=None):
+        if forward_port is None:
+            forward_port = _lab_forward_port(workspace_id, device_id)
         self.workspace_id, self.device_id, self.forward_port = workspace_id, device_id, forward_port
         self.lock = threading.RLock()
         self.session = self.agent = self.device = None
@@ -208,11 +222,42 @@ class DynamicRuntime:
         private_json(folder / 'dynamic.json', self.receipt)
         private_json(folder / (self.receipt['id'] + '.receipt.json'), self.receipt)
 
-    def prepare(self):
+    def _frida_health_path(self, lab_id):
+        return root() / lab_id / 'frida-health.json'
+
+    def _read_frida_health(self, lab_id):
         try:
-            return self._prepare()
+            return json.loads(self._frida_health_path(lab_id).read_text())
+        except (OSError, ValueError):
+            return None
+
+    def _write_frida_health(self, lab_id, value):
+        path = self._frida_health_path(lab_id)
+        if value is None:
+            path.unlink(missing_ok=True)
+        else:
+            private_json(path, value)
+
+    def prepare(self):
+        from . import health_gate
+        lab_id = self.context().get('id')
+        if lab_id:
+            blocked = health_gate.blocked_reason(self._read_frida_health(lab_id))
+            if blocked:
+                return {'ok': False, 'blocked': True, 'error_code': 'frida_quarantined', 'reason': blocked}
+        try:
+            result = self._prepare()
         except (OSError, ValueError, ImportError, lzma.LZMAError, subprocess.TimeoutExpired):
             return {'ok': False, 'reason': 'Frida não pôde ser preparado. Verifique dependências, acesso ao release oficial, SDK e versão do servidor.'}
+        if lab_id:
+            if result.get('ok'):
+                self._write_frida_health(lab_id, health_gate.record_success())
+            elif result.get('health_fault'):
+                # The frida-server would not stay up (sigchain crash): quarantine with
+                # backoff so it stops re-launching a server it already knows dies here.
+                failure = health_gate.record_failure(self._read_frida_health(lab_id), reason=result.get('reason', 'frida falhou'))
+                self._write_frida_health(lab_id, failure)
+        return result
 
     def _prepare(self):
         import frida
@@ -262,14 +307,15 @@ class DynamicRuntime:
         launch_command = f"su 0 sh -c 'exec {remote} -D -l 127.0.0.1:27042 >/dev/null 2>&1 </dev/null'"
         launched = _run(command + ('shell', launch_command), timeout=10)
         if launched.returncode:
-            return {'ok': False, 'reason': 'Servidor Frida não iniciou; outro worker pode estar usando a porta 27042.'}
-        # `--daemonize` may return success even when the child crashes during startup.
+            return {'ok': False, 'health_fault': True, 'reason': 'Servidor Frida não iniciou; outro worker pode estar usando a porta 27042.'}
+        # `--daemonize` may return success even when the child crashes during startup
+        # (the frida-sigchain-on-API-30 case): a health fault, not a config error.
         for _ in range(5):
             if frida_server_ready(command, frida, self.forward_port):
                 break
             time.sleep(0.2)
         else:
-            return {'ok': False, 'reason': 'Servidor Frida encerrou após iniciar neste Android. Verifique a compatibilidade da versão no log do device.'}
+            return {'ok': False, 'health_fault': True, 'reason': 'Servidor Frida encerrou após iniciar neste Android. Verifique a compatibilidade da versão no log do device.'}
         return {'ok': True, 'version': version, 'architecture': arch, 'transport': 'server', 'reason': 'Frida preparado no Android com root.'}
 
     def start(self, payload):

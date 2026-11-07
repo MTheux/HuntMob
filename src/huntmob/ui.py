@@ -110,6 +110,10 @@ class HuntMobHandler(SimpleHTTPRequestHandler):
             if not authorized:
                 self.send_error(403, "Worker bridge authentication required")
                 return False
+            binding = getattr(self.server, 'huntbox_binding', None)
+            if binding is not None and not binding.allows(self.headers, self.path):
+                self.send_error(403, 'HuntBox engagement or platform not allowed')
+                return False
             return True
         # Loopback binding alone does not stop browser DNS rebinding. Validate
         # authority before exposing the session token, files or device actions.
@@ -159,6 +163,10 @@ class HuntMobHandler(SimpleHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802 - inherited HTTP API name
         parsed = urlparse(self.path)
         route = parsed.path
+        if route == '/api/huntbox/binding':
+            binding = getattr(self.server, 'huntbox_binding', None)
+            self.workspace_json(binding.snapshot() if binding else {'error': 'worker_not_bound'}, 200 if binding else 403)
+            return
         if route == '/api/auth/status' and getattr(self.server, 'operator_session', None) is None:
             # Gate disabled on loopback: tell the client no operator session is
             # required so the connect screen never appears.
@@ -469,6 +477,22 @@ class HuntMobHandler(SimpleHTTPRequestHandler):
             except (OSError, ValueError, KeyError):
                 self.send_error(409, 'Dynamic evidence unavailable')
             return
+        if route == '/api/rasp/status':
+            try:
+                from .rasp_bypass import controller_for
+                query = parse_qs(parsed.query)
+                controller = controller_for(query.get('workspace', [None])[0], query.get('device', [None])[0])
+                body = json.dumps(controller.snapshot()).encode()
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Cache-Control', 'no-store')
+            except (OSError, ValueError, KeyError):
+                self.send_error(409, 'RASP status unavailable')
+                return
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if route == "/api/session":
             body = json.dumps({"csrf_token": SESSION_TOKEN}).encode("utf-8")
             self.send_response(200)
@@ -612,7 +636,7 @@ class HuntMobHandler(SimpleHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802 - inherited HTTP API name
         route = urlparse(self.path).path
-        if route not in {"/api/reverse/model-review", "/api/reverse/review", "/api/reverse/inspect", "/api/workspace/device/action", "/api/ios/xtool/install", "/api/ios/analyze", "/api/ios/action", "/api/ios/upload", "/api/device/direct-input", "/api/device/control", "/api/device/action", "/api/proxy", "/api/reverse", "/api/device/upload", "/api/device/drop", "/api/device/input", "/api/network/send", "/api/network/clear", "/api/dynamic", "/api/dynamic/deep", "/api/dynamic/apkhunt", "/api/evidence/capture"}:
+        if route not in {"/api/reverse/model-review", "/api/reverse/review", "/api/reverse/inspect", "/api/workspace/device/action", "/api/ios/xtool/install", "/api/ios/analyze", "/api/ios/action", "/api/ios/upload", "/api/device/direct-input", "/api/device/control", "/api/device/action", "/api/proxy", "/api/reverse", "/api/device/upload", "/api/device/drop", "/api/device/input", "/api/network/send", "/api/network/clear", "/api/dynamic", "/api/dynamic/deep", "/api/dynamic/apkhunt", "/api/rasp", "/api/evidence/capture"}:
             self.send_error(404)
             return
         if self.headers.get("X-HuntMob-CSRF") != SESSION_TOKEN:
@@ -696,6 +720,33 @@ class HuntMobHandler(SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        if route == '/api/rasp':
+            if self.headers.get('X-HuntMob-Approved') != 'true':
+                self.workspace_json({'ok': False, 'reason': 'Autorização explícita necessária: o bypass altera o processo do app em laboratório.'}, 403)
+                return
+            try:
+                length = int(self.headers.get('Content-Length', '0'))
+                if not 0 < length <= 16_384:
+                    raise ValueError('invalid request size')
+                payload = json.loads(self.rfile.read(length))
+                if not isinstance(payload, dict) or not payload.get('authorized') or not payload.get('approved'):
+                    result = {'ok': False, 'blocked': True, 'reason': 'authorization and explicit approval are required'}
+                else:
+                    from .rasp_bypass import controller_for
+                    controller = controller_for(payload.get('workspace_id'), payload.get('device_id'))
+                    action = str(payload.get('action', ''))
+                    if action == 'scan':
+                        result = controller.scan_action(payload)
+                    elif action == 'execute':
+                        result = controller.execute_action(payload)
+                    elif action == 'stop':
+                        result = controller.stop()
+                    else:
+                        result = {'ok': False, 'reason': 'Operação RASP desconhecida.'}
+            except (ValueError, OSError, subprocess.TimeoutExpired):
+                result = {'ok': False, 'reason': 'Operação RASP não concluída; confira o app autorizado, o device e o root do lab.'}
+            self.workspace_json(result, 200 if result.get('ok') else 409)
+            return
         try:
             length = int(self.headers.get("Content-Length", "0"))
             if length <= 0 or length > 16_384:
@@ -709,7 +760,13 @@ class HuntMobHandler(SimpleHTTPRequestHandler):
         if not payload.get("authorized") or not payload.get("approved"):
             result = {"ok": False, "blocked": True, "reason": "authorization and explicit approval are required"}
             status = 403
+        elif getattr(self.server, 'huntbox_binding', None) is not None and not self.server.huntbox_binding.allows_payload(payload):
+            result = {'ok': False, 'blocked': True, 'reason': 'HuntBox platform or engagement mismatch'}
+            status = 403
         else:
+            binding = getattr(self.server, 'huntbox_binding', None)
+            if binding is not None:
+                payload['engagement'] = str(binding.engagement_id)
             worker = AndroidWorker()
             if route == '/api/workspace/device/action':
                 result = workspace_devices.action(payload)
@@ -875,6 +932,12 @@ class HuntMobHandler(SimpleHTTPRequestHandler):
         self.wfile.write(body)
 
 
+class WorkbenchHTTPServer(ThreadingHTTPServer):
+    # Browser startup requests many scripts while the SaaS gateway verifies each
+    # binding. Keep the small default accept queue from dropping local connections.
+    request_queue_size = 64
+
+
 def serve(
     host: str = "127.0.0.1",
     port: int = 8090,
@@ -883,7 +946,7 @@ def serve(
     worker_secret_file: str | None = None,
     allowed_origins=(),
     public_port=None,
-    server_class: Type[ThreadingHTTPServer] = ThreadingHTTPServer,
+    server_class: Type[ThreadingHTTPServer] = WorkbenchHTTPServer,
 ) -> None:
     validate_bind(host, authorized_remote)
     origin_allowlist = trusted_origins(allowed_origins)
@@ -894,11 +957,14 @@ def serve(
         worker_secret = Path(worker_secret_file).read_text(encoding="ascii").strip()
         if len(worker_secret) < 32 or len(worker_secret) > 256:
             raise ValueError("Invalid worker bridge secret")
+    from .huntbox_binding import HuntBoxBinding
+    huntbox_binding = HuntBoxBinding.from_environment(worker_secret)
     handler = lambda *args, **kwargs: HuntMobHandler(  # noqa: E731
         *args, directory=str(web_root()), **kwargs
     )
     with server_class((host, port), handler) as server:
         server.worker_secret = worker_secret
+        server.huntbox_binding = huntbox_binding
         server.public_port = public_port or server.server_port
         server.trusted_origins = origin_allowlist
         if worker_secret is None and authorized_remote:

@@ -153,15 +153,25 @@ class AndroidWorker:
         elif sdk is None:
             self.avd_name = current().get('id', type(self).avd_name)
 
+        # Resolve the lab record once: it carries both the root profile and the
+        # console port this lab was allocated, so a resume reuses its own port
+        # instead of every lab racing for 5556 (simlock-style per-lab ports).
+        record = current()
+        if record.get('id') != self.avd_name:
+            try:
+                import json
+                from .lab_sessions import root
+                record = json.loads((root() / (self.avd_name + '.json')).read_text())
+            except (OSError, ValueError):
+                record = {}
+
+        if port is None:
+            console = record.get('console_port')
+            if type(console) is int and 5558 <= console <= 5680 and console % 2 == 0:
+                self.port = str(console)
+                self.serial = 'emulator-' + str(console)
+
         if root_mode is None:
-            record = current()
-            if record.get('id') != self.avd_name:
-                try:
-                    import json
-                    from .lab_sessions import root
-                    record = json.loads((root() / (self.avd_name + '.json')).read_text())
-                except (OSError, ValueError):
-                    record = {}
             root_mode = record.get('root_mode', 'root')
         if root_mode not in {'root', 'stock'}:
             raise ValueError('Invalid root profile')

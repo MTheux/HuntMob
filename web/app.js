@@ -1320,6 +1320,177 @@ document.querySelector('#stopFrida').addEventListener('click', () => dynamicActi
 document.querySelector('#startDast').addEventListener('click', () => dynamicAction('start', true));
 document.querySelector('#stopDast').addEventListener('click', () => dynamicAction('stop',true));
 document.querySelector('#captureDast').addEventListener('click', () => dynamicAction('capture',true));
+// ---- RASP in-memory bypass (lab-modify): scan -> execute -> observe ----
+let raspBusy = false, raspTimer = null;
+const raspVerdictLabels = {idle:'Sem execução', running:'Executando bypass', starting:'Executando bypass', stopped:'Parada', failed:'Falhou', passed:'Bypass confirmado', stuck:'App vivo sem progresso de UI', interrupted:'Worker reiniciado'};
+function raspTarget() {
+  const target = dastTarget();
+  return {package_id: target.package_id || packageId.value.trim(), workspace_id: activeLab.id, device_id: target.id};
+}
+async function raspPost(action, extra = {}) {
+  if (devicePlatform !== 'android') throw new Error('RASP bypass em memória é Android neste worker.');
+  const context = raspTarget();
+  if (!context.package_id) throw new Error('Selecione o app autorizado antes de mexer na RASP.');
+  const response = await sessionFetch('/api/rasp', {method: 'POST',
+    headers: {'Content-Type': 'application/json', 'X-HuntMob-Approved': 'true'},
+    body: JSON.stringify({action, ...context, ...extra, authorized: true, approved: true})});
+  const payload = await response.json();
+  if (!response.ok) throw new Error(payload.reason || `operação RASP recusada (${response.status})`);
+  return payload;
+}
+function renderRaspBinaries(scan) {
+  const host = document.querySelector('#raspBinaries'); host.replaceChildren();
+  const binaries = (scan && scan.binaries) || [];
+  if (!binaries.length) { host.innerHTML = '<p>' + (scan?.summary || 'Nenhuma varredura ainda.') + '</p>'; return; }
+  host.innerHTML = '<p>' + (scan.summary || '') + '</p>';
+  for (const binary of binaries.filter(b => !b.skipped)) {
+    const details = document.createElement('details');
+    const candidates = binary.candidates || [];
+    const flagged = candidates.length > 0;
+      const summaryHTML = flagged
+        ? `<summary><span class="severity severity-high">BYPASSÁVEL</span><strong>${binary.path}</strong> <span class="candidate-meta">${candidates.length} site(s) · SHA-256 ${String(binary.sha256 || '').slice(0, 12)}</span></summary>`
+        : `<summary><strong>${binary.path}</strong> <span class="candidate-meta">sem cadeia de encerramento mapeada · SHA-256 ${String(binary.sha256 || '').slice(0, 12)}</span></summary>`;
+    details.innerHTML = summaryHTML;
+    details.className = flagged ? 'rasp-binary flagged' : 'rasp-binary';
+    const list = document.createElement('div');
+    list.className = 'candidate-meta';
+    for (const site of candidates) {
+      const row = document.createElement('div');
+      row.textContent = `${site.confidence} · ${site.kind} · callers ${site.callers} · vaddr 0x${Number(site.vaddr).toString(16)} · bytes ${site.bytes_hex}`;
+      list.appendChild(row);
+    }
+    if (!candidates.length) list.textContent = binary.skipped ? 'não varrida: ' + binary.skipped : 'nenhum site candidato nesta imagem.';
+    details.appendChild(list);
+    host.appendChild(details);
+  }
+}
+function renderRaspStatus(status) {
+  const state = status.state || 'idle';
+  const badge = document.querySelector('#raspState');
+  badge.textContent = raspVerdictLabels[state] || state;
+  badge.dataset.state = state;
+  document.querySelector('#raspVerdict').textContent = state === 'passed' ? 'Bypass confirmado' : (raspVerdictLabels[state] || 'Sem execução');
+  const events = status.events || [];
+  const lines = events.map(event => `${new Date(event.at).toLocaleTimeString('pt-BR')}  ${event.kind}  ${event.code || ''}${event.so_path ? ' · ' + String(event.so_path).split('/').pop() : ''}${event.vaddr !== undefined ? ' · vaddr 0x' + Number(event.vaddr).toString(16) : ''}${event.pid ? ' · pid ' + event.pid : ''}`);
+  for (const item of (status.receipt?.pending_items || [])) lines.push('PENDENTE · ' + item);
+  document.querySelector('#raspConsole').textContent = lines.join('\n') || 'nenhuma execução nesta sessão.';
+  const hasCandidates = (status.scan?.summary || '').includes('com cadeia');
+  document.querySelector('#raspPackageSelect').dataset.hasScan = hasCandidates ? '1' : '';
+  syncRaspButtons();
+  const running = ['running', 'starting'].includes(state);
+  return {running, state};
+}
+function stopRaspPolling() { if (raspTimer) { clearTimeout(raspTimer); raspTimer = null; } }
+async function refreshRaspStatus(poll = false) {
+  if (devicePlatform !== 'android') return {running: false};
+  try {
+    const response = await fetch('/api/rasp/status' + dastQuery(), {cache: 'no-store'});
+    if (!response.ok) throw new Error('status RASP indisponível');
+    const status = await response.json();
+    if (status.scan && status.scan.binaries) renderRaspBinaries(status.scan);
+    const view = renderRaspStatus(status);
+    stopRaspPolling();
+    if (poll && view.running) raspTimer = setTimeout(() => refreshRaspStatus(true), 1500);
+    else if (!poll && view.running) raspTimer = setTimeout(() => refreshRaspStatus(true), 500);
+    return view;
+  } catch (error) {
+    if (error && error.message) document.querySelector('#raspVerdict').textContent = 'Falhou';
+    return {running: false};
+  }
+}
+async function raspAction(action) {
+  if (raspBusy) return;
+  raspBusy = true;
+  try {
+    renderRaspStatus({state: 'running'});
+    if (action === 'scan') {
+      const result = await raspPost('scan');
+      renderRaspBinaries(result);
+      const flagged = (result.binaries || []).some(binary => binary.candidates?.length);
+      notify(flagged ? 'Bibliotecas com cadeia de encerramento sinalizadas em vermelho. Clique em Executar bypass.' : 'Nenhuma biblioteca com cadeia de encerramento mapeada.');
+      raspBusy = false;
+    } else if (action === 'execute') {
+      await raspPost('execute', {watch_seconds: 30});
+      notify('Bypass aplicando em memória; o app será relançado no emulador.');
+      raspBusy = false;
+    } else if (action === 'stop') {
+      await raspPost('stop');
+      notify('Execução de bypass interrompida.');
+      raspBusy = false;
+    }
+  } catch (error) {
+    raspBusy = false;
+    notify(error.message);
+    document.querySelector('#raspVerdict').textContent = 'Falhou';
+  }
+  await refreshRaspStatus(true);
+}
+async function raspLoadApps() {
+  const select = document.querySelector('#raspPackageSelect');
+  if (devicePlatform !== 'android') return;
+  select.disabled = true;
+  document.querySelector('#raspRefreshApps').disabled = true;
+  try {
+    const payload = await fetchJsonOk('/api/device/apps', {cache: 'no-store', signal: AbortSignal.timeout(12000)}, 'apps API');
+    const apps = payload.apps || [];
+    const options = apps.map(app => [app.package_id, app.label ? `${app.label} · ${app.package_id}` : app.package_id]);
+    if (!options.length) options.push(['', 'Nenhum app de terceiros instalado']);
+    select.replaceChildren(...options.map(([value, label]) => new Option(label, value)));
+    if (dastTarget().package_id) select.value = dastTarget().package_id;
+  } catch (error) {
+    select.replaceChildren(new Option('Falha ao listar apps — clique em Atualizar', ''));
+  }
+  select.disabled = raspBusy;
+  document.querySelector('#raspRefreshApps').disabled = raspBusy;
+  syncRaspButtons();
+}
+function syncRaspButtons() {
+  const running = ['running', 'starting'].includes(document.querySelector('#raspState').dataset.state || '');
+  const chosen = document.querySelector('#raspPackageSelect').value;
+  document.querySelector('#raspGo').disabled = raspBusy || running || !chosen;
+  document.querySelector('#raspScan').disabled = raspBusy || running || !chosen;
+  document.querySelector('#raspStop').disabled = raspBusy || !running;
+  document.querySelector('#raspRefreshApps').disabled = raspBusy || running;
+  document.querySelector('#raspPackageSelect').disabled = raspBusy || running;
+}
+async function raspAutoRun() {
+  if (raspBusy || devicePlatform !== 'android') return;
+  const chosen = document.querySelector('#raspPackageSelect').value;
+  if (!chosen) return;
+  raspBusy = true;
+  syncRaspButtons();
+  document.querySelector('#raspVerdict').textContent = 'Bypass RASP…';
+  try {
+    // 1) bind the chosen package to the owned lab (platform's own authorization)
+    await authorizedPost('/api/device/action', {action: 'select-target', package_id: chosen});
+    // 2) static kill-chain scan; red list renders from the returned report
+    const scan = await raspPost('scan');
+    renderRaspBinaries(scan);
+    const candidates = (scan.binaries || []).reduce((total, binary) => total + (binary.candidates?.length || 0), 0);
+    if (!candidates) { notify('Nenhuma cadeia de encerramento detectada nos binários deste app.'); raspBusy = false; syncRaspButtons(); await refreshRaspStatus(true); return; }
+    notify(`${candidates} site(s) sinalizados; executando bypass em memória…`);
+    // 3) memory NOP + supervised survival window; status poll drives the verdict
+    await raspPost('execute', {watch_seconds: 15});
+    raspBusy = false;
+    syncRaspButtons();
+    await refreshRaspStatus(true);
+  } catch (error) {
+    raspBusy = false;
+    syncRaspButtons();
+    notify(error.message);
+    document.querySelector('#raspVerdict').textContent = 'Falhou';
+  }
+}
+document.querySelector('#raspScan').addEventListener('click', () => raspAction('scan'));
+document.querySelector('#raspGo').addEventListener('click', raspAutoRun);
+document.querySelector('#raspStop').addEventListener('click', () => raspAction('stop'));
+document.querySelector('#raspRefreshApps').addEventListener('click', raspLoadApps);
+document.querySelector('#raspPackageSelect').addEventListener('change', syncRaspButtons);
+let raspAppsLoaded = false;
+document.querySelectorAll('.tool-router [data-tab="frida"]').forEach(btn => btn.addEventListener('click', () => {
+  if (devicePlatform === 'android' && !raspAppsLoaded) { raspAppsLoaded = true; raspLoadApps(); }
+}));
+window.raspOnPlatformChange = () => { if (devicePlatform === 'android' && !raspAppsLoaded) { raspAppsLoaded = true; raspLoadApps(); } };
 let nativeReportJob = '';
 async function loadNativeReport() {
   try {

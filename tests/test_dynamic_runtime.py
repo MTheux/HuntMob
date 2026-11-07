@@ -120,3 +120,47 @@ class DynamicTests(unittest.TestCase):
         self.assertEqual(result['state'],'detached')
         self.assertEqual(runtime.receipt['state'],'detached')
 
+
+
+class FridaHealthGateTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.labs = Path(self.temp.name) / 'labs'
+        root_patch = patch('huntmob.dynamic_runtime.root', return_value=self.labs)
+        root_patch.start()
+        self.addCleanup(root_patch.stop)
+        self.runtime = DynamicRuntime()
+        context_patch = patch.object(self.runtime, 'context', return_value={'id': 'huntmob_lab_x'})
+        context_patch.start()
+        self.addCleanup(context_patch.stop)
+
+    def test_health_fault_quarantines_and_blocks_next_attempt(self):
+        crash = {'ok': False, 'health_fault': True, 'reason': 'Servidor Frida encerrou após iniciar'}
+        with patch.object(self.runtime, '_prepare', return_value=crash):
+            first = self.runtime.prepare()
+        self.assertFalse(first['ok'])
+        self.assertTrue(self.runtime._frida_health_path('huntmob_lab_x').exists())
+        # The next attempt is refused inside the backoff window without re-running _prepare.
+        with patch.object(self.runtime, '_prepare') as prepare:
+            second = self.runtime.prepare()
+        prepare.assert_not_called()
+        self.assertEqual(second['error_code'], 'frida_quarantined')
+
+    def test_config_failure_does_not_quarantine(self):
+        env_error = {'ok': False, 'reason': 'Sem root'}
+        with patch.object(self.runtime, '_prepare', return_value=env_error):
+            self.runtime.prepare()
+        self.assertFalse(self.runtime._frida_health_path('huntmob_lab_x').exists())
+
+    def test_success_clears_quarantine(self):
+        # Past its backoff window, so prepare runs again rather than refusing.
+        self.runtime._write_frida_health('huntmob_lab_x', {'attempts': 2, 'reason': 'x', 'retry_at': '2000-01-01T00:00:00+00:00'})
+        with patch.object(self.runtime, '_prepare', return_value={'ok': True, 'version': '17.9.1'}):
+            result = self.runtime.prepare()
+        self.assertTrue(result['ok'])
+        self.assertFalse(self.runtime._frida_health_path('huntmob_lab_x').exists())
+
+
+if __name__ == '__main__':
+    unittest.main()

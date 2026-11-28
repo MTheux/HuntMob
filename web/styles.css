@@ -864,3 +864,89 @@ body.device-collapsed .menu-toggle{display:inline-flex}
 .log-row.log-error{background:var(--red-dim)}
 .log-row.log-error .log-level{color:var(--red)}
 .log-row .log-msg{color:var(--text);overflow-wrap:anywhere}
+
+/* APK file viewer: fixed chrome, independently scrollable content. */
+.file-viewer{width:min(1040px,calc(100vw - 24px));max-width:none;height:min(820px,calc(100dvh - 24px));max-height:none}
+.file-viewer .dialog-shell{height:100%;min-height:0;padding:0;display:grid;grid-template-rows:auto auto minmax(0,1fr)}
+.file-viewer .dialog-shell header{height:auto;min-height:76px;padding:16px 22px;gap:16px;border-bottom:1px solid var(--line)}
+.file-viewer .dialog-shell header>div{min-width:0}
+.file-viewer h2{font:600 15px/1.4 var(--mono);overflow-wrap:anywhere}
+.file-viewer .dialog-shell header button{flex:none;width:38px;height:38px;border:1px solid var(--line);border-radius:5px;cursor:pointer}
+.file-viewer-toolbar{min-height:58px;padding:10px 22px;display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid var(--line)}
+.file-viewer-toolbar .privacy-note{margin:0;font:11px var(--mono);color:var(--muted)}
+.file-viewer-actions{display:flex;gap:8px;flex-wrap:wrap}
+.file-viewer-actions button{font-size:11px;white-space:nowrap}
+.file-viewer-actions button[aria-pressed="true"]{border-color:var(--line-strong);color:var(--text);background:var(--surface-2)}
+.file-viewer-actions button:disabled{opacity:.45;cursor:not-allowed}
+.file-viewer-body{min-height:0;overflow:hidden;background:#0b0b0d}
+.file-viewer .console{height:100%;min-height:0;margin:0;padding:22px 26px;overflow:auto;border:0;background:transparent;color:var(--text);font:12px/1.7 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;tab-size:2}
+.file-viewer .console.unwrapped{white-space:pre;overflow-wrap:normal}
+.file-viewer-image-stage{height:100%;overflow:auto;display:grid;place-items:center;padding:24px;background-color:#111114;background-image:linear-gradient(45deg,#19191d 25%,transparent 25%),linear-gradient(-45deg,#19191d 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#19191d 75%),linear-gradient(-45deg,transparent 75%,#19191d 75%);background-size:24px 24px;background-position:0 0,0 12px,12px -12px,-12px 0}
+.file-viewer-image-stage img{display:block;width:min(100%,560px);height:auto;max-height:100%;object-fit:contain;filter:drop-shadow(0 8px 24px rgba(0,0,0,.4))}
+.file-viewer-message{margin:24px;color:var(--muted);font-size:12px;line-height:1.6}
+.file-viewer [hidden]{display:none!important}
+@media(max-width:600px){.file-viewer .dialog-shell header{padding:13px 16px}.file-viewer-toolbar{padding:10px 16px;align-items:flex-start;flex-direction:column}.file-viewer .console{padding:16px;font-size:11px}}
+
+/* Camera panel keeps the Android path primary; browser scores are diagnostic. */
+#fixtureDialog.camera-mode{width:min(760px,calc(100vw - 24px));max-width:none}
+#fixtureDialog.camera-mode .dialog-shell{padding:0 22px 22px}
+#fixtureDialog.camera-mode .dialog-shell>header{position:sticky;top:0;z-index:2;background:var(--surface);border-bottom:1px solid var(--line);margin:0 -22px 18px;padding:0 22px}
+#fixtureDialog .camera-device-action{padding:20px;border:1px solid var(--line-strong);border-radius:8px;background:var(--surface-2);gap:14px}
+.camera-section-head h3{font-size:17px;margin:7px 0 6px;letter-spacing:-.02em}
+.camera-section-head p{margin:0;color:var(--muted);font-size:12px;line-height:1.6;max-width:610px}
+#fixtureDialog .camera-source-actions{gap:9px}
+#fixtureDialog .camera-source-actions button{min-height:36px;font-size:11px}
+#fixtureDialog .camera-device-action>.privacy-note{margin:0;line-height:1.6}
+#fixtureDialog .browser-face-demo{margin-top:14px;padding:0;border:1px solid var(--line);border-radius:8px;background:#101013}
+#fixtureDialog .browser-face-demo summary{display:flex;flex-direction:column;gap:4px;list-style:none;padding:15px 18px;font-size:12px}
+#fixtureDialog .browser-face-demo summary::-webkit-details-marker{display:none}
+#fixtureDialog .browser-face-demo summary strong{color:var(--text);font-size:12px}
+#fixtureDialog .browser-face-demo summary small{color:var(--quiet);font-size:10px}
+#fixtureDialog .browser-face-demo[open]{padding-bottom:18px}
+#fixtureDialog .browser-face-demo[open] summary{border-bottom:1px solid var(--line);margin-bottom:16px}
+#fixtureDialog .browser-face-demo>.privacy-note,#fixtureDialog .browser-face-demo>.face-status,#fixtureDialog .browser-face-demo>.recognition-actions,#fixtureDialog .browser-face-demo>.face-metrics{margin-left:18px;margin-right:18px}
+#fixtureDialog .browser-face-demo>#enableCamera{margin:4px 18px 14px;min-height:36px}
+#fixtureDialog .camera-box{height:300px;margin:0 18px;border-radius:6px}
+#fixtureDialog .face-status{font-size:11px;line-height:1.5}
+.face-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:10px;margin-bottom:12px}
+.face-metrics span{display:flex;flex-direction:column;gap:4px;padding:10px;border:1px solid var(--line);border-radius:5px;color:var(--quiet);font:10px var(--mono)}
+.face-metrics b{color:var(--text);font-size:12px;font-weight:600}
+#fixtureDialog .recognition-actions button{min-height:38px;font-size:11px}
+@media(max-width:600px){#fixtureDialog.camera-mode .dialog-shell{padding:0 14px 16px}#fixtureDialog.camera-mode .dialog-shell>header{margin:0 -14px 14px;padding:0 14px}#fixtureDialog .camera-device-action{padding:15px}#fixtureDialog .camera-box{height:230px}.face-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* Navegação única no menu lateral. */
+.device-list .sidebar-tools{padding:4px 0 12px;border-bottom:1px solid var(--line)}
+.device-list .sidebar-tools .group-label{margin:8px 6px 8px}
+.device-list .device-tool-rail{display:flex;flex-direction:column;gap:3px;padding:0 4px}
+.device-list .device-tool-rail button{display:flex;align-items:center;justify-content:flex-start;gap:11px;width:100%;min-height:42px;padding:8px 10px;border:1px solid transparent;border-radius:7px;background:transparent;color:#a9a9b3;box-shadow:none;text-align:left;cursor:pointer}
+.device-list .device-tool-rail button:hover,.device-list .device-tool-rail button:focus-visible{background:#222227;color:#fff;border-color:#393940}
+.device-list .device-tool-rail button.active{background:rgba(231,39,74,.13);border-color:rgba(231,39,74,.3);color:#f5f2f3}
+.device-list .device-tool-rail.panel-closed button.active{background:transparent;border-color:transparent;color:#a9a9b3}
+.device-list .device-tool-rail button svg{display:block;flex:none;width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.device-list .device-tool-rail .tool-tab-copy{display:block;min-width:0}
+.device-list .device-tool-rail .tab-label{display:block;background:transparent;border:0;padding:0;color:inherit;font-size:12px;font-weight:600;line-height:1.3}
+.device-list .device-tool-rail .tool-tab-copy small{display:none}
+.device-list .device-tool-rail [data-tab="files"],.device-list .device-tool-rail [data-tab="lab"],.device-list .device-tool-rail #iosUnavailableTools{display:none!important}
+.device-list .device-tool-rail .rail-evidence{margin-top:6px;border-top:1px solid var(--line);border-radius:0 0 7px 7px}
+.viewer-mode .device-list .device-tool-rail{display:none}
+.phone-canvas{padding:20px 24px}
+.analysis-panel:not([hidden]){display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.analysis-panel>.tab-content{flex:1 1 auto;min-width:0;min-height:0}
+.analysis-panel>.tab-content.active{overflow:auto}
+.analysis-panel-bar{position:sticky;top:0;z-index:5;flex:0 0 auto;min-height:58px;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 16px;border-bottom:1px solid var(--line);background:#17171b}
+.analysis-panel-bar strong{display:block;margin-top:4px;color:var(--text-strong);font-size:15px;line-height:1.2}
+.analysis-panel-bar button{flex:none;width:32px;height:32px;border:1px solid var(--line-strong);border-radius:6px;background:var(--surface-2);color:var(--muted);font-size:22px;line-height:1;cursor:pointer}
+.analysis-panel-bar button:hover{border-color:var(--red);color:#fff}
+.analysis-panel-bar .analysis-panel-heading{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:0;flex:1;min-width:0;width:auto;height:auto;min-height:38px;margin:0;padding:0;border:0;border-radius:0;background:transparent;box-shadow:none;text-align:left;line-height:normal;cursor:pointer}
+.analysis-panel-bar .analysis-panel-heading:hover strong,.analysis-panel-bar .analysis-panel-heading:focus-visible strong{color:#fff}
+.analysis-panel-bar .analysis-panel-heading .eyebrow{line-height:1.2}
+.static-file-actions{display:flex;flex-wrap:wrap;gap:7px;align-items:center;justify-content:flex-end}
+.static-file-actions button,.static-section-return button{border:1px solid var(--line-strong);border-radius:6px;background:#202025;color:#d7d7df;padding:7px 10px;cursor:pointer;font-size:11px}
+.static-file-actions button:hover,.static-section-return button:hover{border-color:var(--red);color:#fff}
+.static-section-return{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;border-bottom:1px solid var(--line);background:#17171a}
+.evidence-count{display:inline-grid;place-items:center;min-width:22px;height:22px;padding:0 5px;border-radius:20px;background:var(--red-dim);color:#ff899a;font:10px var(--mono);vertical-align:middle}
+@media(min-width:1101px){.workspace:not(.analysis-collapsed){grid-template-columns:minmax(0,48%) minmax(0,52%)}.workspace.proxy-focus{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:1100px){.analysis-panel:not([hidden]){left:auto;right:0;width:min(660px,64vw);box-shadow:-18px 0 44px #000a}}
+@media(max-width:650px){.analysis-panel:not([hidden]){left:0;right:0;width:100%}.phone-canvas{padding:12px}.static-file-actions{justify-content:flex-start}.reverse-files-head{flex-wrap:wrap;gap:10px}}
+
+.ios-static-actions{justify-content:flex-start;margin:0 16px 14px}

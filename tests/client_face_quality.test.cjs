@@ -25,8 +25,9 @@ test('faceQuality reprova baixa confiança, sem embedding, spoof e sem liveness'
  assert.match(faceQuality({faceScore:0.9,embedding:[1],real:0.1,live:0.9}).reason,/antispoof/);
  assert.match(faceQuality({faceScore:0.9,embedding:[1],real:0.9,live:0.1}).reason,/liveness/);
 });
-test('faceQuality ignora antispoof/liveness quando o motor não os devolve',()=>{
+test('faceQuality não aprova liveness sem métricas do motor',()=>{
  const {faceQuality}=load();
- // sem os campos real/live, a face não é reprovada por eles
- assert.equal(faceQuality({faceScore:0.9,embedding:[1,2,3]}).ok,true);
+ assert.match(faceQuality({faceScore:0.9,embedding:[1,2,3]}).reason,/antispoof indisponível/);
+ assert.match(faceQuality({faceScore:0.9,embedding:[1,2,3],real:0.9}).reason,/liveness indisponível/);
+ assert.equal(faceQuality({faceScore:0.9,embedding:[1,2,3]}, {requireReal:false,requireLive:false}).ok,true);
 });

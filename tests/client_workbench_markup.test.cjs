@@ -1,11 +1,13 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs');
 const html=()=>fs.readFileSync('web/index.html','utf8');
 
-test('o painel tem a espinha de 3 fases (Evidencias saiu do topo)',()=>{
+test('a navegacao de ferramentas fica no menu lateral e sem etapas',()=>{
  const h=html();
- for(const p of ['engagement','estatico','dinamico']) assert.match(h,new RegExp(`data-phase="${p}"`));
- assert.doesNotMatch(h,/data-phase="evidencias"/);
- assert.match(h,/phase-spine/);
+ const rail=h.indexOf('class="device-tool-rail tool-router"');
+ assert.doesNotMatch(h.slice(rail, h.indexOf('</nav>', rail)), /analysis-tabs/);
+ assert.ok(rail>h.indexOf('class="sidebar-scroll"') && rail<h.indexOf('id="workspaceDeviceSection"'));
+ assert.doesNotMatch(h,/class="phase-spine"|data-phase="engagement"|id="phaseNextAction"/);
+ for(const tab of ['device-tools','reverse','dast','frida','proxy','logs']) assert.match(h,new RegExp(`data-tab="${tab}"`));
 });
 test('o contador de evidencias vive no popup de evidencias',()=>{
  const h=html();
@@ -16,16 +18,17 @@ test('a navegacao paralela por grupos foi removida',()=>{
 });
 test('os contratos de DOM que o JS depende continuam presentes',()=>{
  const h=html();
- for(const id of ['analysisPanel','analysisToggle','analysisChevron','analysisToggleLabel','evidenceCount']) assert.match(h,new RegExp(`id="${id}"`));
+ for(const id of ['analysisPanel','analysisHeading','analysisClose','activeToolTitle','evidenceCount']) assert.match(h,new RegExp(`id="${id}"`));
  for(const tab of ['device-tools','files','reverse','dast','frida','proxy']) assert.match(h,new RegExp(`data-tab="${tab}"`));
  assert.doesNotMatch(h,/data-tab="evidence"/);
+ assert.doesNotMatch(h,/id="analysisToggle"/);
 });
 test('o contador de evidencias existe exatamente uma vez',()=>{
  const matches=html().match(/id="evidenceCount"/g)||[];
  assert.equal(matches.length,1);
 });
-test('o icone solto de evidencias saiu do header do topo',()=>{
- assert.doesNotMatch(html(),/aria-label="Abrir evidências"/);
+test('evidencias abre pela barra lateral do emulador',()=>{
+ assert.match(html(),/id="openEvidence"[^>]*aria-label="Evidências"/);
 });
 test('o visor de arquivo existe com os contratos de DOM que o clique usa',()=>{
  const h=html();
@@ -101,4 +104,9 @@ test('os scripts de bypass curados vivem catalogados e desabilitados na secao ga
  }
  // o preset de RASP aponta que recebe o script revisado do operador
  assert.match(gated,/preset do operador/i);
+});
+
+test('arquivos e lab abrem a partir de Codigo e recursos',()=>{
+ const h=html();const head=h.indexOf('ARQUIVOS DA ANÁLISE');const next=h.indexOf('id="tab-lab"');
+ for(const tool of ['files','lab']) assert.ok(h.indexOf(`data-static-tool="${tool}"`,head)>head && h.indexOf(`data-static-tool="${tool}"`,head)<next);
 });

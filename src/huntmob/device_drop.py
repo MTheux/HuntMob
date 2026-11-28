@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib.parse import unquote
 from uuid import uuid4
 
-from .android_worker import AndroidWorker, PACKAGE_ID, _run
+from .android_worker import AndroidWorker, PACKAGE_ID, _old_target_sdk, _run
 from .lab_sessions import current, save
 from . import workspace_devices
 
@@ -48,7 +48,7 @@ def deliver(worker: AndroidWorker, path: Path, name: str, *, primary: bool = Fal
         if metadata.returncode or not match or not PACKAGE_ID.fullmatch(match[1]):
             return {'ok': False, 'reason': 'APK inválido ou package ID ilegível.'}
         package_id = match[1]
-        result = worker.install_and_launch(path, package_id)
+        result = worker.install_and_launch(path, package_id, legacy_sdk=_old_target_sdk(metadata.stdout))
         if result.get('installed') and primary:
             record = current()
             if record.get('id') == worker.avd_name:

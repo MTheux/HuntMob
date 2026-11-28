@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import platform
 import hashlib
+import base64
 import re
 import shutil
 import subprocess
@@ -16,7 +17,7 @@ import threading
 from dataclasses import dataclass
 from uuid import uuid4
 from .analysis_core import EmbeddedAnalysis
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Dict, List, Sequence
 
 
@@ -28,6 +29,7 @@ PACKAGE_ID = __import__("re").compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+
 # fora; `..` é recusado à parte. run-as já confina a leitura ao uid do app.
 _SAFE_SANDBOX_PATH = __import__("re").compile(r"^(?:\./)?[A-Za-z0-9_][A-Za-z0-9_./-]*$")
 _MAX_FILE_BYTES = 256 * 1024  # teto de leitura; o excedente vem marcado truncated
+_MAX_IMAGE_BYTES = 8 * 1024 * 1024
 
 
 def _decode_file(package_id: str, source: str, path: str, raw: bytes) -> Dict[str, object]:
@@ -47,6 +49,33 @@ def _decode_file(package_id: str, source: str, path: str, raw: bytes) -> Dict[st
         "size": len(raw), "truncated": truncated, "binary": binary,
         "content": text, "preview": raw[:1024].hex() if binary else "",
     }
+
+
+def _decode_apk_xml(apk: Path, entry: str, raw: bytes) -> Dict[str, object] | None:
+    """Render Android's compiled XML as text without keeping a decoded APK."""
+    if not entry.lower().endswith('.xml') or not raw.startswith(b'\x03\x00\x08\x00'):
+        return None
+    parts = PurePosixPath(entry).parts
+    if not parts or PurePosixPath(entry).is_absolute() or '..' in parts or '\\' in entry:
+        return None
+    apktool = shutil.which('apktool')
+    if not apktool:
+        return None
+    with tempfile.TemporaryDirectory(prefix='huntmob-xml-') as directory:
+        output = Path(directory) / 'decoded'
+        try:
+            result = _run((apktool, 'd', '-q', '-s', '-f', '-o', str(output), str(apk)), timeout=45)
+            decoded = (output / entry).resolve()
+            if result.returncode or not decoded.is_relative_to(output.resolve()) or not decoded.is_file():
+                return None
+            with decoded.open('rb') as handle:
+                content = handle.read(_MAX_FILE_BYTES + 1)
+            payload = _decode_file('', 'apk', entry, content)
+            if payload['binary']:
+                return None
+            return {'content': payload['content'], 'truncated': payload['truncated'], 'format': 'xml'}
+        except (OSError, subprocess.TimeoutExpired, UnicodeError):
+            return None
 
 
 SDK_CANDIDATES = (
@@ -806,11 +835,31 @@ class AndroidWorker:
                     with zipfile.ZipFile(local) as archive:
                         if path not in archive.namelist():
                             continue
+                        entry = archive.getinfo(path)
+                        is_png = path.lower().endswith('.png')
+                        if is_png and entry.file_size > _MAX_IMAGE_BYTES:
+                            return {"ok": True, "package_id": package_id, "source": "apk", "path": path,
+                                    "size": entry.file_size, "truncated": False, "binary": False,
+                                    "format": "image-too-large", "content": "", "preview": ""}
                         with archive.open(path) as handle:
-                            raw = handle.read(_MAX_FILE_BYTES + 1)
+                            raw = handle.read((_MAX_IMAGE_BYTES if is_png else _MAX_FILE_BYTES) + 1)
                 except (zipfile.BadZipFile, KeyError, OSError):
                     continue
-                return _decode_file(package_id, "apk", path, raw)
+                if is_png and raw.startswith(b'\x89PNG\r\n\x1a\n') and len(raw) <= _MAX_IMAGE_BYTES:
+                    return {"ok": True, "package_id": package_id, "source": "apk", "path": path,
+                            "size": entry.file_size, "truncated": False, "binary": False,
+                            "format": "image", "mime": "image/png", "image_base64": base64.b64encode(raw).decode('ascii'),
+                            "content": "", "preview": ""}
+                payload = _decode_file(package_id, "apk", path, raw)
+                payload['size'] = entry.file_size
+                payload['truncated'] = payload['truncated'] or entry.file_size > len(raw)
+                decoded = _decode_apk_xml(local, path, raw)
+                if decoded:
+                    decoded['truncated'] = payload['truncated'] or decoded['truncated']
+                    payload.update(decoded)
+                    payload['binary'] = False
+                    payload['preview'] = ''
+                return payload
         return {"ok": False, "blocked": True, "reason": "entry not found in APK"}
 
     def _read_sandbox_file(self, package_id: str, path: str) -> Dict[str, object]:

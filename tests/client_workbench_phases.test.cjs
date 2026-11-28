@@ -6,13 +6,13 @@ function load(){delete require.cache[require.resolve('../web/workbench-phases.js
 test('tabsForPhase devolve as abas da fase na ordem do mapa',()=>{
  const {tabsForPhase}=load();
  assert.deepEqual(tabsForPhase('dinamico'),['dast','frida','proxy','logs']);
- assert.deepEqual(tabsForPhase('engagement'),['device-tools','files','lab']);
+ assert.deepEqual(tabsForPhase('engagement'),['device-tools']);
 });
 test('phaseForTab devolve a fase dona de cada aba',()=>{
  const {phaseForTab}=load();
  assert.equal(phaseForTab('proxy'),'dinamico');
  assert.equal(phaseForTab('reverse'),'estatico');
- assert.equal(phaseForTab('files'),'engagement');
+ assert.equal(phaseForTab('files'),'estatico');
 });
 test('phaseForTab cai em engagement para aba desconhecida',()=>{
  const {phaseForTab}=load();
@@ -54,8 +54,8 @@ test('revealPhase marca a sub-aba ativa e esconde as abas fora da fase',()=>{
  // dast/frida/proxy pertencem à fase (não off-phase); device-tools não
  assert.ok(!doc.nav['dast'].classList.contains('off-phase'));
  assert.ok(!doc.nav['proxy'].classList.contains('off-phase'));
- assert.ok(doc.nav['device-tools'].classList.contains('off-phase'));
- assert.ok(doc.nav['reverse'].classList.contains('off-phase'));
+ assert.ok(!doc.nav['device-tools'].classList.contains('off-phase'));
+ assert.ok(!doc.nav['reverse'].classList.contains('off-phase'));
  // só a ativa recebe .active + aria-selected=true
  assert.ok(doc.nav['dast'].classList.contains('active'));
  assert.equal(doc.nav['dast'].aria['aria-selected'],'true');
@@ -74,10 +74,10 @@ test('aba pedida indisponível ou inválida cai na primeira disponível',()=>{
  assert.equal(revealPhase('dinamico',makeDoc(),'inexistente').active,'dast');
  assert.equal(revealPhase('dinamico',makeDoc(['dast']),'dast').active,'frida');
 });
-test('fase com uma só aba disponível esconde a sub-nav',()=>{
+test('barra de ferramentas permanece visivel com uma aba',()=>{
  const {revealPhase}=load();const doc=makeDoc();
- assert.deepEqual(revealPhase('estatico',doc),{available:['reverse'],active:'reverse'});
- assert.equal(doc.router.hidden,true);
+ assert.deepEqual(revealPhase('estatico',doc),{available:['reverse','files','lab'],active:'reverse'});
+ assert.equal(doc.router.hidden,false);
 });
 test('fase com duas ou mais abas mostra a sub-nav',()=>{
  const {revealPhase}=load();const doc=makeDoc();
@@ -85,21 +85,21 @@ test('fase com duas ou mais abas mostra a sub-nav',()=>{
  assert.equal(doc.router.hidden,false);
 });
 test('fase sem abas disponíveis: active undefined, sub-nav escondida e aviso visível',()=>{
- const {revealPhase}=load();const doc=makeDoc(['reverse']);
+ const {revealPhase}=load();const doc=makeDoc(['reverse','files','lab']);
  assert.deepEqual(revealPhase('estatico',doc),{available:[],active:undefined});
  assert.ok(!doc.panel['reverse'].classList.contains('active'));
- assert.equal(doc.router.hidden,true);
+ assert.equal(doc.router.hidden,false);
  assert.equal(doc.extra['#phaseEmpty'].hidden,false);
 });
 test('preferencia invalida restaura a fase engagement',()=>{
  const {revealPhase,phaseForTab}=load();const doc=makeDoc();
- assert.deepEqual(revealPhase(phaseForTab('xxx'),doc),{available:['device-tools','files','lab'],active:'device-tools'});
+ assert.deepEqual(revealPhase(phaseForTab('xxx'),doc),{available:['device-tools'],active:'device-tools'});
 });
 test('revealPhase esconde o aviso de fase vazia quando ha abas, e o mostra quando nao ha',()=>{
  const {revealPhase}=load();
  const doc=makeDoc();revealPhase('dinamico',doc);
  assert.equal(doc.extra['#phaseEmpty'].hidden,true);
- const docEmpty=makeDoc(['reverse']);revealPhase('estatico',docEmpty);
+ const docEmpty=makeDoc(['reverse','files','lab']);revealPhase('estatico',docEmpty);
  assert.equal(docEmpty.extra['#phaseEmpty'].hidden,false);
 });
 test('updateWorkbenchChip reflete rotulo, online e perfil reais',()=>{

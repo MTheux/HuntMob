@@ -260,7 +260,7 @@ class LabSessionTests(unittest.TestCase):
         self.assertNotIn('camera_front', lab_sessions.current())
         self.assertFalse(lab_sessions.front_camera_status(worker, 'huntmob_lab_' + 'd'*32)['ok'])
 
-    def test_front_webcam_restarts_same_lab_without_saving_temporary_lab(self):
+    def test_front_webcam_is_staged_without_restarting_active_lab(self):
         identifier = 'huntmob_lab_' + 'c'*32
         lab_sessions.save({'id': identifier, 'saved_at': None})
         emulator = self.directory / 'emulator'; emulator.write_text('fixture')
@@ -269,11 +269,39 @@ class LabSessionTests(unittest.TestCase):
         with patch('huntmob.android_worker._run', return_value=MagicMock(returncode=0, stdout='Camera webcam0', stderr='')), patch('huntmob.lab_sessions.switch', side_effect=lambda _worker, record: {'ok': True, 'lab': record}) as switched:
             result = lab_sessions.set_front_camera(worker, identifier, use_webcam=True)
         self.assertTrue(result['ok'])
-        switched.assert_called_once()
+        self.assertFalse(result['restarted'])
+        self.assertTrue(result['pending'])
+        switched.assert_not_called()
         self.assertEqual(lab_sessions.current()['camera_front'], 'webcam0')
-        self.assertEqual(lab_sessions.current()['camera_front_applied'], 'webcam0')
+        self.assertNotIn('camera_front_applied', lab_sessions.current())
         self.assertIsNone(lab_sessions.current()['saved_at'])
         self.assertEqual(lab_sessions.inventory()['labs'], [])
+
+    def test_new_lab_prepares_detected_webcam_before_first_boot(self):
+        worker = MagicMock()
+        with patch('huntmob.lab_sessions.host_webcam_available', return_value=True), patch(
+            'huntmob.android_worker.AndroidWorker'
+        ) as factory, patch('huntmob.lab_sessions.switch', side_effect=lambda _worker, record: {'ok': True, 'lab': record}) as switched:
+            factory.return_value.create.return_value = {'ok': True}
+            result = lab_sessions.create_lab(worker)
+        self.assertTrue(result['ok'])
+        self.assertEqual(switched.call_args.args[1]['camera_front'], 'webcam0')
+
+    def test_boot_marks_prepared_camera_as_applied(self):
+        worker = MagicMock()
+        worker.status.return_value = {'state': 'offline', 'attached': False}
+        target = MagicMock()
+        target.prerequisites.return_value = {'ready': True}
+        target.start.return_value = {'ok': True, 'started': True}
+        target.root_status.return_value = {'verified': True}
+        record = {'id': 'huntmob_lab_' + 'd'*32, 'root_mode': 'stock', 'camera_front': 'webcam0'}
+        with patch('huntmob.android_worker.AndroidWorker', return_value=target), patch(
+            'huntmob.runtime_cleanup.cleanup_primary_session'
+        ):
+            result = lab_sessions.switch(worker, record)
+        self.assertTrue(result['ok'])
+        self.assertEqual(result['lab']['camera_front_applied'], 'webcam0')
+        self.assertEqual(lab_sessions.current()['camera_front_applied'], 'webcam0')
 
     def test_engagement_is_persisted_for_new_lab(self):
         worker=MagicMock()

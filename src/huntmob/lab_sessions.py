@@ -68,29 +68,36 @@ def save_current_lab(expected_lab_id):
         return {'ok': True, 'saved': True, 'lab': record}
 
 
+def host_webcam_available(sdk):
+    """Discover webcam0 without opening a camera or changing the running AVD."""
+    if not sdk or not isinstance(sdk.emulator, Path) or not sdk.emulator.is_file():
+        return False
+    from .android_worker import _run
+    try:
+        listed = _run((str(sdk.emulator), '-webcam-list'), timeout=10)
+        return listed.returncode == 0 and bool(re.search(r'\bwebcam0\b', listed.stdout + listed.stderr))
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 def front_camera_status(worker, expected_lab_id):
-    """Report whether the native emulator can expose a host webcam to its camera HAL."""
+    """Report the source selected at boot separately from the next-boot choice."""
     if not isinstance(expected_lab_id, str) or not LAB_NAME.fullmatch(expected_lab_id):
         return {'ok': False, 'reason': 'Identidade do laboratório inválida.'}
     record = current()
     if record.get('id') != expected_lab_id or worker.avd_name != expected_lab_id:
         return {'ok': False, 'reason': 'O laboratório selecionado mudou.'}
-    if not worker.sdk or not worker.sdk.emulator.is_file():
-        return {'ok': True, 'available': False, 'configured': record.get('camera_front') == 'webcam0',
-                'applied': record.get('camera_front_applied') == 'webcam0', 'reason': 'Android Emulator nativo indisponível.'}
-    from .android_worker import _run
-    try:
-        listed = _run((str(worker.sdk.emulator), '-webcam-list'), timeout=10)
-        available = listed.returncode == 0 and bool(re.search(r'\bwebcam0\b', listed.stdout + listed.stderr))
-    except (OSError, subprocess.TimeoutExpired):
-        available = False
-    return {'ok': True, 'available': available, 'configured': record.get('camera_front') == 'webcam0',
-            'applied': record.get('camera_front_applied') == 'webcam0',
+    available = host_webcam_available(worker.sdk)
+    requested = record.get('camera_front', 'emulated')
+    active = record.get('camera_front_applied', 'emulated')
+    return {'ok': True, 'available': available, 'configured': requested == 'webcam0',
+            'applied': active == 'webcam0', 'requested_source': requested, 'active_source': active,
+            'pending': requested != active,
             'reason': '' if available else 'Nenhuma webcam compatível foi anunciada pelo Android Emulator neste worker.'}
 
 
 def set_front_camera(worker, expected_lab_id, *, use_webcam):
-    """Restart only the selected lab to apply a real host camera source."""
+    """Queue a source for the next boot; never interrupt a running lab."""
     if type(use_webcam) is not bool:
         return {'ok': False, 'reason': 'Escolha de câmera inválida.'}
     if not LAB_LOCK.acquire(blocking=False):
@@ -103,19 +110,13 @@ def set_front_camera(worker, expected_lab_id, *, use_webcam):
             return {'ok': False, 'reason': status['reason']}
         record = current()
         desired = 'webcam0' if use_webcam else 'emulated'
-        if record.get('camera_front', 'emulated') == desired and record.get('camera_front_applied', 'emulated') == desired:
-            return {'ok': True, 'configured': use_webcam, 'restarted': False,
-                    'message': 'Fonte da câmera frontal já está configurada. O app deve abrir sua própria câmera.'}
-        updated = {**record, 'camera_front': desired}
-        save(updated)
-        result = switch(worker, updated)
-        if not result.get('ok'):
-            return {**result, 'camera_source_pending': True,
-                    'reason': result.get('reason', 'Reinício não concluído.') + ' A fonte foi registrada; confira o Android antes de tentar novamente.'}
-        applied = {**result['lab'], 'camera_front_applied': desired}
-        save(applied)
-        return {'ok': True, 'configured': use_webcam, 'restarted': True, 'lab': applied,
-                'message': 'Android reiniciado com webcam frontal do host.' if use_webcam else 'Android reiniciado com câmera frontal emulada.'}
+        active = record.get('camera_front_applied', 'emulated')
+        if record.get('camera_front', 'emulated') != desired:
+            save({**record, 'camera_front': desired})
+        pending = desired != active
+        return {'ok': True, 'configured': use_webcam, 'restarted': False, 'pending': pending,
+                'message': ('Fonte preparada para o próximo boot; o Android atual permanece ligado.' if pending
+                            else 'Fonte já ativa neste Android; abra a câmera dentro do aplicativo.')}
     finally:
         LAB_LOCK.release()
 
@@ -205,6 +206,8 @@ def switch(worker, record):
     if started.get('ok'):
         health = {key: value for key, value in health.items() if key != 'boot'}
         record = {**record, 'health': health}
+        if started.get('started'):
+            record['camera_front_applied'] = record.get('camera_front', 'emulated')
         if record.get('root_mode', 'root') == 'root':
             enabled = target.enable_adb_root()
             if not enabled.get('ok'):
@@ -232,6 +235,7 @@ def create_lab(worker, package_id='', apk_sha256='', *, root_mode='root', profil
     try:
         record = {'id': 'huntmob_lab_' + uuid4().hex, 'package_id': package_id,
                   'apk_sha256': apk_sha256, 'engagement':engagement, 'root_mode': root_mode, 'android_api': android_api, 'profile_group': profile_group or uuid4().hex, 'created_at': datetime.now(timezone.utc).isoformat(), 'saved_at': None}
+        record['camera_front'] = 'webcam0' if host_webcam_available(worker.sdk) else 'emulated'
         from .port_allocator import allocate_console_port, allocate_forward_port, NoFreePortError
         consoles, forwards = reserved_ports()
         try:
@@ -300,7 +304,11 @@ def resume_lab(worker, identifier):
         if record.get('id') != identifier or record.get('state') == 'destroyed' or not is_saved(record):
             return {'ok': False, 'reason': 'Invalid saved lab'}
         if current().get('id') == identifier:
-            return {**worker.start(), 'lab': record}
+            started = worker.start()
+            if started.get('ok') and started.get('started'):
+                record = {**record, 'camera_front_applied': record.get('camera_front', 'emulated')}
+                save(record)
+            return {**started, 'lab': record}
         return switch(worker, record)
     finally:
         LAB_LOCK.release()

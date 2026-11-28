@@ -48,6 +48,22 @@ class DeviceDropTests(unittest.TestCase):
             self.assertFalse(result['ok'])
             worker.install_and_launch.assert_not_called()
 
+    def test_legacy_apk_drop_uses_existing_low_target_sdk_bypass(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / 'upload.apk'
+            source.write_bytes(b'apk')
+            worker = Mock()
+            worker.sdk.root = Path('/sdk')
+            worker.status.return_value = {'state': 'device'}
+            worker.install_and_launch.return_value = {'ok': True, 'installed': True}
+            badging = "package: name='br.com.test.app'\ntargetSdkVersion:'22'\n"
+            with patch('pathlib.Path.glob', return_value=[Path('/sdk/build-tools/35/aapt')]), patch(
+                'huntmob.device_drop._run', return_value=Mock(returncode=0, stdout=badging)
+            ):
+                result = device_drop.deliver(worker, source, 'app.apk')
+            self.assertTrue(result['ok'])
+            worker.install_and_launch.assert_called_once_with(source, 'br.com.test.app', legacy_sdk=True)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -20,16 +20,19 @@ function averageEmbeddings(embeddings) {
 
 // Portão de qualidade de UMA face detectada: exige confiança mínima e embedding
 // presente e — quando o motor devolve antispoof (face.real) e liveness
-// (face.live) — que a face seja real e viva. Devolve {ok, reason}; reason vazio
+// (face.live) — que a face seja real e viva. Métricas ausentes não aprovam
+// um diagnóstico de liveness. Devolve {ok, reason}; reason vazio
 // quando aprovada. A verificação de rosto único fica no caller (depende do DOM).
 function faceQuality(face, options = {}) {
   const { minConfidence = 0.7, requireReal = true, requireLive = true, realMin = 0.5, liveMin = 0.5 } = options;
   if (!face) return { ok: false, reason: 'nenhum rosto detectado' };
-  const confidence = face.faceScore || face.boxScore || 0;
+  const confidence = Number.isFinite(face.faceScore) ? face.faceScore : face.boxScore || 0;
   if (confidence < minConfidence) return { ok: false, reason: 'rosto com baixa confiança · aproxime e melhore a iluminação' };
-  if (!face.embedding || !face.embedding.length) return { ok: false, reason: 'não foi possível gerar o embedding' };
-  if (requireReal && typeof face.real === 'number' && face.real < realMin) return { ok: false, reason: 'possível apresentação falsa (antispoof)' };
-  if (requireLive && typeof face.live === 'number' && face.live < liveMin) return { ok: false, reason: 'liveness insuficiente · use um rosto ao vivo' };
+  if (!face.embedding || !face.embedding.length || !Array.from(face.embedding).every(Number.isFinite)) return { ok: false, reason: 'não foi possível gerar um embedding válido' };
+  if (requireReal && !Number.isFinite(face.real)) return { ok: false, reason: 'métrica antispoof indisponível nesta captura' };
+  if (requireLive && !Number.isFinite(face.live)) return { ok: false, reason: 'métrica de liveness indisponível nesta captura' };
+  if (requireReal && face.real < realMin) return { ok: false, reason: 'possível apresentação falsa (antispoof)' };
+  if (requireLive && face.live < liveMin) return { ok: false, reason: 'liveness insuficiente · use um rosto ao vivo' };
   return { ok: true, reason: '' };
 }
 

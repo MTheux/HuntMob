@@ -1,5 +1,5 @@
 let devicePlatform = 'android';
-const tabs = document.querySelectorAll('.analysis-tabs button');
+const tabs = document.querySelectorAll('.device-tool-rail [data-tab]');
 const panels = document.querySelectorAll('.tab-content');
 const toast = document.querySelector('.toast');
 const dialog = document.querySelector('#fixtureDialog');
@@ -12,6 +12,7 @@ const newLabDialog = document.querySelector('#newLabDialog');
 let stream;
 let human;
 let enrolledEmbedding;
+let faceSession = 0;
 let runtimeDevice;
 let screenTimer;
 let csrfToken;
@@ -60,18 +61,17 @@ function setAnalysisOpen(open, remember = false) {
   if (!open) setProxyFocus(false);
   workspace.classList.toggle('analysis-collapsed', !open);
   analysisPanel.hidden = !open;
-  document.querySelector('#analysisToggle').setAttribute('aria-expanded', String(open));
-  document.querySelector('#analysisToggle').title = open ? 'Ocultar etapas' : 'Abrir etapas';
-  document.querySelector('#analysisChevron').textContent = open ? '›' : '‹';
-  document.querySelector('#analysisToggleLabel').textContent = open ? 'Ocultar' : 'Etapas';
+  document.querySelector('.device-tool-rail').classList.toggle('panel-closed', !open);
+  document.querySelectorAll('.device-tool-rail [data-tab]').forEach((button) => {
+    button.setAttribute('aria-expanded', String(open && button.classList.contains('active')));
+  });
   if (remember) {
     analysisPreference = String(open);
     try { localStorage.setItem('huntmob.analysisOpen', analysisPreference); } catch {}
   }
 }
-document.querySelector('#analysisToggle').addEventListener('click', () => {
-  setAnalysisOpen(analysisPanel.hidden, true);
-});
+document.querySelector('#analysisClose').addEventListener('click', () => setAnalysisOpen(false, true));
+document.querySelector('#analysisHeading').addEventListener('click', () => setAnalysisOpen(false, true));
 document.querySelector('#retryRuntime').addEventListener('click', () => {
   const label = document.querySelector('#retryRuntime').textContent;
   if (label === 'Criar laboratório') document.querySelector('#newLab').click();
@@ -79,13 +79,17 @@ document.querySelector('#retryRuntime').addEventListener('click', () => {
   else loadRuntime();
 });
 function syncAnalysisAvailability(online) {
-  setAnalysisOpen(analysisPreference !== 'false');
+  setAnalysisOpen(analysisPreference === 'true');
 }
 function setDeviceListOpen(open, remember = false) {
   document.body.classList.toggle('device-collapsed', !open);
   document.querySelector('#expandDeviceList').hidden = open;
   document.querySelector('#collapseDeviceList').hidden = !open;
   document.querySelector('#collapseDeviceList').setAttribute('aria-expanded', String(open));
+  if (remember && matchMedia('(max-width:1100px)').matches) {
+    document.body.classList.toggle('show-device-list', open);
+    document.querySelector('#toggleDeviceList').setAttribute('aria-expanded', String(open));
+  }
   if (remember) { try { localStorage.setItem('huntmob.deviceListOpen', String(open)); } catch {} }
 }
 document.querySelector('#collapseDeviceList').addEventListener('click', () => setDeviceListOpen(false, true));
@@ -401,14 +405,20 @@ async function loadRuntime() {
     runtimeLoading = false;
     window.huntmobSidebar?.sync();
     window.huntmobDastApps?.sync();
-    const phase=document.querySelector('.phase-spine .phase.active')?.dataset.phase||'engagement';
-    updatePhaseNext(phase);
-  }
+    }
 }
 
 function setFaceStatus(message, state = '') {
   faceStatus.textContent = message;
   faceStatus.className = `face-status ${state}`.trim();
+}
+
+function setFaceMetrics(face, similarity) {
+  const metric = (value) => Number.isFinite(value) ? `${Math.round(value * 100)}%` : 'indisponível';
+  document.querySelector('#faceDetectionMetric').textContent = metric(face?.faceScore ?? face?.boxScore);
+  document.querySelector('#faceRealMetric').textContent = metric(face?.real);
+  document.querySelector('#faceLiveMetric').textContent = metric(face?.live);
+  document.querySelector('#faceSimilarityMetric').textContent = metric(similarity);
 }
 
 async function loadFaceEngine() {
@@ -446,8 +456,9 @@ async function captureFace() {
   const context = overlay.getContext('2d');
   context.clearRect(0, 0, overlay.width, overlay.height);
   await human.draw.face(overlay, result.face);
-  if (result.face.length !== 1) throw new Error('mantenha exatamente um rosto visível');
+  if (result.face.length !== 1) { setFaceMetrics(null); throw new Error('mantenha exatamente um rosto visível'); }
   const face = result.face[0];
+  setFaceMetrics(face);
   const quality = faceQuality(face);
   if (!quality.ok) throw new Error(quality.reason);
   return face;
@@ -490,8 +501,14 @@ function notify(message) {
 
 // Qualquer clique numa aba (do usuário ou programático via [data-tab].click())
 // é delegado à fase dona da aba: uma taxonomia só.
-tabs.forEach((tab) => tab.addEventListener('click', () => {
+tabs.forEach((tab) => tab.addEventListener('click', (event) => {
   if (tab.hidden || tab.disabled) return;
+  const sameToolOpen = !analysisPanel.hidden && tab.classList.contains('active');
+  if (event.isTrusted && sameToolOpen) {
+    setAnalysisOpen(false, true);
+    event.stopImmediatePropagation();
+    return;
+  }
   activatePhase(phaseForTab(tab.dataset.tab), tab.dataset.tab);
 }));
 
@@ -503,37 +520,7 @@ function openEvidenceDialog() {
   if (dialog?.showModal && !dialog.open) dialog.showModal();
   loadEvidence();
 }
-function updatePhaseNext(phase) {
-  const title = document.querySelector('#phaseNextTitle');
-  const detail = document.querySelector('#phaseNextDetail');
-  const action = document.querySelector('#phaseNextAction');
-  const steps = {
-    engagement: {
-      title: activeLab.id ? 'Confira o laboratório e selecione o app' : 'Prepare o laboratório',
-      detail: activeLab.id ? 'Confirme o aparelho ativo antes de abrir os arquivos ou iniciar a análise.' : 'Crie um laboratório para instalar ou selecionar o aplicativo autorizado.',
-      label: activeLab.id ? 'Ver laboratório' : 'Criar laboratório',
-      run: () => activeLab.id ? document.querySelector('[data-tab="device-tools"]').click() : document.querySelector('#newLab').click(),
-    },
-    estatico: {
-      title: 'Inspecione o APK no REA', detail: 'Selecione o aplicativo e confira os fatos estáticos antes de interpretar os sinais.',
-      label: 'Abrir análise estática', run: () => document.querySelector('[data-tab="reverse"]').click(),
-    },
-    dinamico: {
-      title: dynamicBusy ? 'Sessão DAST em andamento' : 'Configure uma sessão DAST',
-      detail: dynamicBusy ? 'Acompanhe a coleta e encerre a sessão para revisar os resultados.' : 'Escolha o aparelho e o app; inicie a coleta somente quando Frida estiver pronto.',
-      label: dynamicBusy ? 'Abrir sessão' : 'Configurar DAST',
-      run: () => { document.querySelector('[data-tab="dast"]').click(); selectDastView(dynamicBusy ? 'run' : 'config'); },
-    },
-    evidencias: {
-      title: 'Revise o proof-pack', detail: 'Confira a integridade e os dados antes de exportar ou compartilhar evidências.',
-      label: 'Abrir evidências', run: openEvidenceDialog,
-    },
-  }[phase] || {title:'Prepare o laboratório',detail:'Escolha um aparelho e abra ou crie um laboratório.',label:'Criar laboratório',run:()=>document.querySelector('#newLab').click()};
-  title.textContent = steps.title; detail.textContent = steps.detail; action.textContent = steps.label;
-  action.onclick = steps.run;
-}
 function activatePhase(phase, tab) {
-  updatePhaseNext(phase);
   if (phase === 'evidencias') {
     setAnalysisOpen(true, true);
     document.querySelectorAll('.phase-spine .phase').forEach((button) => {
@@ -546,9 +533,11 @@ function activatePhase(phase, tab) {
     syncEngagementStepper();
     return;
   }
-  if (!tabsForPhase(phase).length) phase = 'engagement';
-  setAnalysisOpen(true, true);
+  if (!tabsForPhase(phase).length) phase = 'estatico';
   const { active } = revealPhase(phase, document, tab);
+  const toolTitles = { 'device-tools': 'Controles do aparelho', reverse: 'Código e recursos', files: 'Arquivos do aplicativo', lab: 'Lab e identidade', dast: 'Sessão DAST', frida: 'Instrumentação Frida', proxy: 'Tráfego', logs: 'Logs' };
+  document.querySelector('#activeToolTitle').textContent = toolTitles[active] || 'Ferramentas';
+  setAnalysisOpen(true, true);
   try { localStorage.setItem('huntmob.activePhase', phase); } catch {}
   if (active !== 'proxy') setProxyFocus(false);
   if (active === 'dast' && devicePlatform === 'android') { loadNativeReport(); refreshDynamic().then(() => window.huntmobDastApps?.load()); refreshDeepDast(); }
@@ -558,24 +547,11 @@ function activatePhase(phase, tab) {
 }
 document.querySelectorAll('.phase-spine .phase').forEach((button) => button.addEventListener('click', () => activatePhase(button.dataset.phase)));
 
-// Stepper global do engagement: reflete o estado real das fases do pentest
-// (engagement → estático → dinâmico → evidências) lendo sinais já rastreados.
-// Aditivo: não altera os fluxos das abas; apenas lê e navega.
 let engagementBound = false;
-function syncEngagementStepper() {
-  const stepper = document.querySelector('#engagementStepper');
-  if (!stepper) return;
-  const done = { engagement: engagementBound, estatico: !!reverseAnalysis, dinamico: !!dastProgressReport,
-    evidencias: Number(document.querySelector('#evidenceCount')?.textContent || 0) > 0 };
-  const order = ['engagement', 'estatico', 'dinamico', 'evidencias'];
-  const current = order.findIndex((phase) => !done[phase]);
-  order.forEach((phase, index) => {
-    const btn = stepper.querySelector(`.phase[data-phase="${phase}"]`);
-    if (!btn) return;
-    btn.dataset.state = done[phase] ? 'done' : index === current ? 'current' : 'pending';
-    btn.classList.toggle('done', done[phase]);
-  });
-}
+function syncEngagementStepper() { /* Navegação por etapas removida; estado do lab segue no runtime. */ }
+document.querySelectorAll('[data-static-tool]').forEach((button) => button.addEventListener('click', () => {
+  document.querySelector(`[data-tab="${button.dataset.staticTool}"]`)?.click();
+}));
 document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => {
   const view = button.dataset.view;
   document.querySelectorAll('[data-view]').forEach(item => item.classList.toggle('active', item === button));
@@ -598,6 +574,7 @@ document.querySelectorAll('[data-panel]').forEach((button) => button.addEventLis
   document.querySelector('#fixtureTitle').textContent = camera ? 'Câmera do app · biometria facial' : 'Digital do Android';
   document.querySelector('#deviceBiometric').hidden = camera;
   document.querySelector('#faceRecognition').hidden = !camera;
+  dialog.classList.toggle('camera-mode', camera);
   dialog.showModal();
   if(!camera)window.huntmobBiometrics?.refresh();
   else refreshCameraSource();
@@ -618,12 +595,13 @@ async function refreshCameraSource() {
   try {
     const result = await deviceAction('front-camera-status', {lab_id: labId});
     if (labId !== activeLab.id || !dialog.open || document.querySelector('#faceRecognition').hidden) return;
-    status.textContent = result.applied ? 'Webcam selecionada no boot do Android. Abra o segundo fator no app e confira o vídeo e o resultado nele.'
-      : result.configured ? 'Webcam selecionada; reinício ainda não confirmado. Tente aplicar novamente.'
-      : result.available ? 'Webcam detectada no worker. Ative para oferecê-la à câmera frontal do app.' : result.reason;
-    status.className = 'face-status' + (result.applied ? ' ready' : '');
-    useHost.disabled = cameraSourceBusy || !result.available || result.applied;
-    useEmulated.disabled = cameraSourceBusy || !result.configured;
+    status.textContent = result.pending
+      ? `${result.configured ? 'Webcam' : 'Câmera emulada'} preparada para o próximo boot. O Android atual continua com ${result.applied ? 'a webcam' : 'a câmera emulada'}; nenhum reinício foi feito.`
+      : result.applied ? 'Webcam já ativa neste Android. Abra a câmera no app agora; não precisa reiniciar.'
+      : result.available ? 'Android usando câmera emulada. Você pode preparar a webcam para o próximo boot, sem interromper esta sessão.' : result.reason;
+    status.className = 'face-status' + (result.applied && !result.pending ? ' ready' : '');
+    useHost.disabled = cameraSourceBusy || !result.available || result.requested_source === 'webcam0';
+    useEmulated.disabled = cameraSourceBusy || result.requested_source === 'emulated';
   } catch (error) {
     status.textContent = error.message;
     status.className = 'face-status error';
@@ -637,13 +615,11 @@ async function setCameraSource(useWebcam) {
   const status = document.querySelector('#cameraSourceStatus');
   document.querySelector('#useHostWebcam').disabled = true;
   document.querySelector('#useEmulatedCamera').disabled = true;
-  status.textContent = 'Reiniciando o Android atual para trocar a câmera frontal…';
+  status.textContent = 'Registrando a fonte para o próximo boot, sem desligar o Android…';
   try {
     const result = await deviceAction('front-camera-source', {lab_id: labId, use_webcam: useWebcam});
     if (labId !== activeLab.id) return;
-    stopDeviceScreen();
-    await loadRuntime();
-    status.textContent = result.message + ' O resultado do segundo fator precisa ser confirmado no app.';
+    status.textContent = result.message;
     status.className = 'face-status ready';
     notify(result.message);
   } catch (error) {
@@ -659,19 +635,28 @@ document.querySelector('#useEmulatedCamera').addEventListener('click', () => set
 
 
 document.querySelector('#enableCamera').addEventListener('click', async () => {
+  const session = faceSession;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+    const cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+    if (session !== faceSession || !dialog.open) { cameraStream.getTracks().forEach((track) => track.stop()); return; }
+    stream = cameraStream;
     preview.srcObject = stream;
     preview.classList.add('active');
-    await new Promise((resolve) => { preview.onloadeddata = resolve; });
+    await Promise.race([
+      preview.play(),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('a webcam não entregou vídeo em 8 segundos')), 8000)),
+    ]);
+    if (!preview.videoWidth) throw new Error('a webcam não entregou um quadro válido');
     await loadFaceEngine();
     enrollFace.disabled = false;
     verifyFace.disabled = !enrolledEmbedding;
     setFaceStatus('Motor pronto · posicione um rosto diante da câmera', 'ready');
-    notify('Reconhecimento local pronto');
+    document.querySelector('#enableCamera').disabled = true;
   } catch (error) {
+    if (session !== faceSession || !dialog.open) return;
+    if (stream) stream.getTracks().forEach((track) => track.stop());
+    stream = undefined;
     setFaceStatus(`Falha: ${error.message}`, 'error');
-    notify('Não foi possível iniciar o reconhecimento');
   }
 });
 
@@ -680,6 +665,7 @@ document.querySelector('#enableCamera').addEventListener('click', async () => {
 // amostras boas estabiliza o padrão e reduz falsos não-reconhecidos depois.
 const ENROLL_SAMPLES = 5;
 enrollFace.addEventListener('click', async () => {
+  const session = faceSession;
   try {
     enrollFace.disabled = true;
     verifyFace.disabled = true;
@@ -687,6 +673,7 @@ enrollFace.addEventListener('click', async () => {
     const samples = [];
     const maxAttempts = ENROLL_SAMPLES * 5;
     for (let attempt = 0; attempt < maxAttempts && samples.length < ENROLL_SAMPLES; attempt++) {
+      if (session !== faceSession || !dialog.open) return;
       setFaceStatus(`Cadastrando rosto · amostra ${samples.length + 1} de ${ENROLL_SAMPLES}…`);
       try {
         const face = await captureFace();
@@ -694,37 +681,53 @@ enrollFace.addEventListener('click', async () => {
       } catch (error) {
         setFaceStatus(`${error.message} · amostra ${samples.length + 1} de ${ENROLL_SAMPLES}`);
       }
-      await new Promise((resolve) => setTimeout(resolve, 140));
+      await new Promise((resolve) => setTimeout(resolve, 350));
     }
+    if (session !== faceSession || !dialog.open) return;
     if (samples.length < ENROLL_SAMPLES) throw new Error('Amostras insuficientes · melhore a iluminação e mantenha o rosto centralizado');
     enrolledEmbedding = averageEmbeddings(samples);
     verifyFace.disabled = false;
-    setFaceStatus(`Rosto cadastrado nesta sessão · média de ${samples.length} amostras`, 'ready');
-    notify('Embedding temporário criado');
+    setFaceStatus(`Referência temporária criada com ${samples.length} capturas válidas`, 'ready');
   } catch (error) {
-    setFaceStatus(error.message, 'error');
+    if (session === faceSession) setFaceStatus(error.message, 'error');
   } finally {
-    enrollFace.disabled = false;
+    if (session === faceSession) enrollFace.disabled = false;
   }
 });
 
 verifyFace.addEventListener('click', async () => {
+  const session = faceSession;
   try {
-    setFaceStatus('Comparando rosto…');
-    const face = await captureFace();
-    const match = human.match.find(face.embedding, [enrolledEmbedding], {
-      order: 2, multiplier: 25, min: 0.2, max: 0.8,
-    });
-    const score = Math.round(match.similarity * 1000) / 10;
-    const approved = match.similarity >= 0.5;
-    setFaceStatus(`${approved ? 'Reconhecido' : 'Não reconhecido'} · similaridade ${score}%`, approved ? 'ready' : 'error');
-    notify(`Fixture biométrica: ${approved ? 'match' : 'no-match'}`);
+    if (!enrolledEmbedding) throw new Error('crie a referência temporária primeiro');
+    verifyFace.disabled = true;
+    const scores = [];
+    for (let attempt = 0; attempt < 12 && scores.length < 3; attempt++) {
+      if (session !== faceSession || !dialog.open) return;
+      setFaceStatus(`Comparando leitura ${scores.length + 1} de 3…`);
+      try {
+        const face = await captureFace();
+        const score = human.match.find(face.embedding, [enrolledEmbedding], { order: 2, multiplier: 25, min: 0.2, max: 0.8 })?.similarity;
+        if (!Number.isFinite(score)) throw new Error('similaridade indisponível');
+        scores.push(score);
+        setFaceMetrics(face, score);
+      } catch (error) { setFaceStatus(error.message, 'error'); }
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    }
+    if (session !== faceSession || !dialog.open) return;
+    if (scores.length < 3) throw new Error('Três leituras válidas não foram obtidas. Confira luz, enquadramento e métricas.');
+    const median = scores.sort((a, b) => a - b)[1];
+    const compatible = median >= 0.65;
+    document.querySelector('#faceSimilarityMetric').textContent = `${Math.round(median * 100)}%`;
+    setFaceStatus(`${compatible ? 'Compatível' : 'Não compatível'} com a referência local · mediana de 3 leituras. Confira o resultado real no app.`, compatible ? 'ready' : 'error');
   } catch (error) {
-    setFaceStatus(error.message, 'error');
+    if (session === faceSession) setFaceStatus(error.message, 'error');
+  } finally {
+    if (session === faceSession) verifyFace.disabled = !enrolledEmbedding;
   }
 });
 
 dialog.addEventListener('close', () => {
+  faceSession++;
   if (stream) stream.getTracks().forEach((track) => track.stop());
   stream = undefined;
   enrolledEmbedding = undefined;
@@ -733,6 +736,8 @@ dialog.addEventListener('close', () => {
   overlay.getContext('2d').clearRect(0, 0, overlay.width, overlay.height);
   enrollFace.disabled = true;
   verifyFace.disabled = true;
+  document.querySelector('#enableCamera').disabled = false;
+  setFaceMetrics(null);
   setFaceStatus('Motor facial inativo');
   if (dialog.returnValue && dialog.returnValue !== 'cancel') {
     notify(`Fixture registrada: ${dialog.returnValue}`);
@@ -770,28 +775,71 @@ function renderFileList(target, entries, emptyMessage, source) {
 
 // Lê e exibe o conteúdo de UM arquivo do app (entrada do APK ou path do sandbox)
 // no visor. Governado: só leitura, confinado ao package autorizado pelo worker.
+let fileViewerRequest = 0;
 async function openAppFile(source, path) {
   const pkg = packageId.value.trim();
   if (!validPackage(pkg)) { notify('Informe um package ID válido'); return; }
+  const request = ++fileViewerRequest;
   const viewer = document.querySelector('#fileViewer');
+  const content = document.querySelector('#fileViewerContent');
+  const imageStage = document.querySelector('#fileViewerImageStage');
+  const image = document.querySelector('#fileViewerImage');
+  const message = document.querySelector('#fileViewerMessage');
   document.querySelector('#fileViewerSource').textContent = source === 'apk' ? 'ENTRADA DO APK' : 'SANDBOX';
   document.querySelector('#fileViewerPath').textContent = path;
   document.querySelector('#fileViewerMeta').textContent = 'Lendo…';
-  document.querySelector('#fileViewerContent').textContent = '';
+  content.textContent = '';
+  content.hidden = false;
+  imageStage.hidden = true;
+  image.removeAttribute('src');
+  message.hidden = true;
+  document.querySelector('#fileViewerCopy').disabled = true;
+  document.querySelector('#fileViewerWrap').hidden = false;
   if (viewer.showModal && !viewer.open) viewer.showModal();
   try {
     const query = `/api/device/file?package=${encodeURIComponent(pkg)}&source=${encodeURIComponent(source)}&path=${encodeURIComponent(path)}`;
     const payload = await fetchJsonOk(query, { cache: 'no-store' }, 'file API');
+    if (request !== fileViewerRequest || !viewer.open) return;
     document.querySelector('#fileViewerMeta').textContent =
-      `${payload.size} B${payload.truncated ? ' · truncado' : ''}${payload.binary ? ' · binário' : ''}`;
-    document.querySelector('#fileViewerContent').textContent = payload.binary
-      ? `Conteúdo binário. Preview hex (1 KB):\n\n${(payload.preview.match(/../g) || []).join(' ')}`
-      : payload.content;
+      `${new Intl.NumberFormat('pt-BR').format(payload.size)} B${payload.truncated ? ' · truncado' : ''}${payload.format === 'xml' ? ' · XML decodificado' : payload.format === 'image' ? ' · PNG' : payload.binary ? ' · binário' : ''}`;
+    if (payload.format === 'image') {
+      content.hidden = true;
+      imageStage.hidden = false;
+      image.alt = `Prévia de ${path}`;
+      image.src = `data:image/png;base64,${payload.image_base64}`;
+      document.querySelector('#fileViewerWrap').hidden = true;
+    } else if (payload.format === 'image-too-large') {
+      content.hidden = true;
+      message.textContent = 'Esta imagem excede o limite de 8 MB para prévia no navegador.';
+      message.hidden = false;
+      document.querySelector('#fileViewerWrap').hidden = true;
+    } else {
+      content.textContent = payload.binary
+        ? `Conteúdo binário. Preview hex (1 KB):\n\n${(payload.preview.match(/../g) || []).join(' ')}`
+        : payload.content;
+      document.querySelector('#fileViewerCopy').disabled = false;
+    }
   } catch (error) {
+    if (request !== fileViewerRequest || !viewer.open) return;
     document.querySelector('#fileViewerMeta').textContent = error.message;
   }
 }
 document.querySelector('#fileViewerClose')?.addEventListener('click', () => document.querySelector('#fileViewer').close());
+document.querySelector('#fileViewer')?.addEventListener('close', () => {
+  fileViewerRequest++;
+  document.querySelector('#fileViewerImage').removeAttribute('src');
+});
+document.querySelector('#fileViewerWrap')?.addEventListener('click', (event) => {
+  const wrapped = event.currentTarget.getAttribute('aria-pressed') !== 'true';
+  event.currentTarget.setAttribute('aria-pressed', String(wrapped));
+  document.querySelector('#fileViewerContent').classList.toggle('unwrapped', !wrapped);
+});
+document.querySelector('#fileViewerCopy')?.addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(document.querySelector('#fileViewerContent').textContent);
+    notify('Texto copiado');
+  } catch { notify('Não foi possível copiar o texto'); }
+});
 
 async function loadAppFiles() {
   const selectedPackage = packageId.value.trim();
@@ -1064,7 +1112,6 @@ function dastTarget(){
   if(device)device.textContent=child?`Android companheiro · API ${child.android_api||'—'}`:`${devicePlatform==='ios'?'iOS':'Android'} principal · API ${activeLab.android_api||'—'}`;
   if(app)app.textContent=target.package_id||'Nenhum selecionado';
   if(hash)hash.textContent=target.apk_sha256?`SHA-256 ${target.apk_sha256.slice(0,12)}`:'SHA-256 pendente';
-  if(document.querySelector('.phase-spine .phase.active')?.dataset.phase==='dinamico')updatePhaseNext('dinamico');
   return target;
 }
 const dastViewPanels={};
@@ -2500,5 +2547,5 @@ document.querySelector('#clearObservers').addEventListener('click', () => { scri
 
 document.querySelector('#openAndroidCamera').addEventListener('click', async () => { dialog.close(); await applyDeviceControl({action:'camera'}); });
 
-try { const savedPhase = localStorage.getItem('huntmob.activePhase') || phaseForTab(localStorage.getItem('huntmob.activeTool')); const open = !analysisPanel.hidden; activatePhase(savedPhase === 'evidencias' ? 'engagement' : savedPhase); setAnalysisOpen(open); } catch {}
+try { const savedPhase = localStorage.getItem('huntmob.activePhase') || 'estatico'; const open = analysisPreference === 'true'; activatePhase(['evidencias', 'engagement'].includes(savedPhase) ? 'estatico' : savedPhase); setAnalysisOpen(open, true); } catch {}
 syncEngagementStepper();

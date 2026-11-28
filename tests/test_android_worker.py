@@ -395,6 +395,54 @@ class AndroidWorkerTests(unittest.TestCase):
         self.assertIn("hello", result["content"])
 
     @patch.object(AndroidWorker, "status", return_value={"state": "device"})
+    @patch("huntmob.android_worker.shutil.which", return_value="/usr/bin/apktool")
+    @patch("huntmob.android_worker._run")
+    def test_read_compiled_apk_xml_returns_decoded_text(self, run, _which, _status):
+        import zipfile as zf
+
+        def fake_run(command, **kwargs):
+            cmd = list(command)
+            if "pull" in cmd:
+                with zf.ZipFile(cmd[-1], "w") as archive:
+                    archive.writestr("res/anim/slide.xml", b"\x03\x00\x08\x00compiled")
+            elif cmd[0] == "/usr/bin/apktool":
+                decoded = Path(cmd[6]) / "res/anim/slide.xml"
+                decoded.parent.mkdir(parents=True)
+                decoded.write_text('<?xml version="1.0"?><translate />')
+            elif "path" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, "package:/data/app/base.apk\n", "")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        run.side_effect = fake_run
+        result = AndroidWorker(self.sdk).read_app_file("com.acme.app", "apk", "res/anim/slide.xml")
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["format"], "xml")
+        self.assertFalse(result["binary"])
+        self.assertEqual(result["content"], '<?xml version="1.0"?><translate />')
+
+    @patch.object(AndroidWorker, "status", return_value={"state": "device"})
+    @patch("huntmob.android_worker._run")
+    def test_read_apk_png_returns_renderable_image(self, run, _status):
+        import base64
+        import zipfile as zf
+        png = b'\x89PNG\r\n\x1a\n' + b'image-bytes'
+
+        def fake_run(command, **kwargs):
+            cmd = list(command)
+            if "path" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, "package:/data/app/base.apk\n", "")
+            if "pull" in cmd:
+                with zf.ZipFile(cmd[-1], "w") as archive:
+                    archive.writestr("res/drawable/icon.9.png", png)
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        run.side_effect = fake_run
+        result = AndroidWorker(self.sdk).read_app_file("com.acme.app", "apk", "res/drawable/icon.9.png")
+        self.assertEqual(result["format"], "image")
+        self.assertEqual(result["mime"], "image/png")
+        self.assertEqual(base64.b64decode(result["image_base64"]), png)
+
+    @patch.object(AndroidWorker, "status", return_value={"state": "device"})
     @patch("huntmob.android_worker._run")
     def test_installed_apps_returns_only_parsed_package_ids(self, run, _status):
         run.return_value = subprocess.CompletedProcess([], 0, "package:/data/app/base.apk=br.com.test.app\ninvalid\n", "")

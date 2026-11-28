@@ -233,7 +233,7 @@ function syncPlatformTools(){
   const ios=devicePlatform==='ios';
   document.querySelector('#toolsPlatformLabel').textContent=ios?'WORKBENCH · IOS SIMULATOR':'WORKBENCH · ANDROID';
   document.querySelector('#iosUnavailableTools').hidden=!ios;
-  for(const button of document.querySelectorAll('.analysis-tabs [data-tab]')){
+  for(const button of document.querySelectorAll('.device-tool-rail [data-tab]')){
     const support=window.huntmobToolSupport.tab(button.dataset.tab,ios);
     button.hidden=support.state==='android';button.disabled=button.hidden;
     const subtitle=button.querySelector('small');
@@ -243,7 +243,7 @@ function syncPlatformTools(){
   }
   // Oculta o rótulo de um grupo quando todas as suas abas ficam indisponíveis
   // no contexto do device atual, evitando cabeçalho de grupo órfão.
-  for(const label of document.querySelectorAll('.analysis-tabs .tool-group-label')){
+  for(const label of document.querySelectorAll('.device-tool-rail .tool-group-label')){
     let node=label.nextElementSibling,empty=true;
     while(node&&!node.classList.contains('tool-group-label')){if(node.matches('[data-tab]')&&!node.hidden)empty=false;node=node.nextElementSibling;}
     label.hidden=empty;

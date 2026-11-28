@@ -125,7 +125,11 @@ class UiServerTests(unittest.TestCase):
         javascript = (web_root() / "app.js").read_text(encoding="utf-8")
         self.assertIn('id="useHostWebcam"', html)
         self.assertIn('id="cameraSourceStatus"', html)
-        self.assertIn('Teste facial separado no navegador', html)
+        self.assertIn('Preparar webcam para o próximo boot', html)
+        self.assertNotIn('Usar webcam no app · reiniciar Android', html)
+        self.assertIn('Conferir captura e sinais faciais no navegador', html)
+        self.assertNotIn('data-result="match"', html)
+        self.assertIn('id="faceLiveMetric"', html)
         self.assertIn("deviceAction('front-camera-source'", javascript)
 
     def test_frida_ui_uses_validated_package_and_curated_scripts(self):

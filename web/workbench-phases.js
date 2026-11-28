@@ -4,8 +4,8 @@
 // Investigação/Resultados). Puro — o modelo não toca o DOM; revealPhase recebe
 // o document para ser testável isolado.
 const PHASE_TABS = {
-  engagement: ['device-tools', 'files', 'lab'],
-  estatico: ['reverse'],
+  engagement: ['device-tools'],
+  estatico: ['reverse', 'files', 'lab'],
   dinamico: ['dast', 'frida', 'proxy', 'logs'],
 };
 
@@ -46,13 +46,13 @@ function revealPhase(phase, doc, activeTab) {
   // Sub-nav: só as abas da fase ficam visíveis; só a ativa fica marcada.
   doc.querySelectorAll('.tool-router [data-tab]').forEach((btn) => {
     const inPhase = available.includes(btn.dataset.tab);
-    btn.classList.toggle('off-phase', !inPhase);
-    const on = inPhase && btn.dataset.tab === active;
+    btn.classList.toggle('off-phase', false);
+    const on = btn.dataset.tab === active || (btn.dataset.tab === 'reverse' && ['files', 'lab'].includes(active));
     btn.classList.toggle('active', on);
     btn.setAttribute('aria-selected', String(on));
   });
   const router = doc.querySelector('.tool-router');
-  if (router) router.hidden = available.length < 2;
+  if (router) router.hidden = false;
   // Painéis: só o da aba ativa fica visível.
   doc.querySelectorAll('.tab-content').forEach((sec) => sec.classList.remove('active'));
   if (active) {
